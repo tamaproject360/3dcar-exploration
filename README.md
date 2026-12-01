@@ -2,7 +2,7 @@
 
 # 🏎️ Electric Wedge Hypercar — Cinematic 3D Studio
 
-**Interactive procedural 3D hypercar showcase built with React 19, Three.js, React Three Fiber, CSG sculpting, custom GLSL automotive shaders, real-time suspension physics, and an interactive sports-car sound engine.**
+**Interactive procedural 3D showcase built with React 19, Three.js, React Three Fiber, CSG sculpting, custom GLSL automotive shaders, real-time suspension physics, and an interactive sports-car sound engine.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge)](./LICENSE)
 [![React](https://img.shields.io/badge/React-19.3-61DAFB?style=for-the-badge&logo=react&logoColor=black)](https://react.dev/)
@@ -126,8 +126,8 @@
 
 ```bash
 # 1. Clone the repository
-git clone https://github.com/<your-username>/3d-component.git
-cd 3d-component
+git clone https://github.com/tamaproject360/3dcar-exploration.git
+cd 3dcar-exploration
 
 # 2. Install dependencies
 npm install
@@ -172,6 +172,31 @@ npm run preview
 | `S` / `↓` | Brake / Reverse |
 | `A` / `←` | Steer left |
 | `D` / `→` | Steer right |
+| `Space` | Handbrake |
+| `R` | Reset car position |
+| `X` / `ESC` | Exit Drive Mode |
+
+### ⌨️ Global & Full Screen Keyboard Shortcuts
+
+All studio controls remain accessible via keyboard shortcuts even in distraction-free **Full Screen** mode (`F`).
+
+| Shortcut | Action |
+| :--- | :--- |
+| `F` | Toggle **Full Screen** (hides all HUD & toolbars) |
+| `ESC` | Exit Drive Mode / close modal / exit Full Screen |
+| `D` | Enter **Drive Mode** |
+| `X` | Exit **Drive Mode** |
+| `E` | Toggle **Exploded View** |
+| `1` / `2` / `3` | Switch to **Showcase** / **Wireframe** / **X-Ray** |
+| `V` | Cycle view modes (`Showcase → Wireframe → X-Ray`) |
+| `C` or `4`–`9` | Cycle or jump to camera presets |
+| `O` | Toggle **Auto Turn** |
+| `T` | Toggle **Thrusters** |
+| `P` | Open / close **Paint Color Wheel** |
+| `L` | Toggle **Showcase Legend** |
+| `S` / `K` | Capture **PNG Screenshot** (`K` also works while driving) |
+| `M` / `N` | Toggle **BGM** / **SFX** |
+| `H` / `?` | Show / hide **Keyboard Shortcuts** overlay |
 
 ### 🎛️ HUD Toolbar
 
@@ -182,8 +207,10 @@ npm run preview
 | **EXPLODED VIEW** | Toggle 2-second 8-part kinematic breakdown with callout labels |
 | **THRUSTERS** | Toggle rear thruster flame & ember particle system |
 | **PAINT** | Open circular HSV Color Wheel to recolor the metallic body shell |
-| **SCREENSHOT** | Download a clean PNG capture of the current viewport |
+| **SCREENSHOT** | Download a clean PNG capture (includes Exploded View labels) |
 | **BGM / SFX** | Toggle studio background music and interactive sound effects |
+| **LEGEND** | Show / hide the corner color legend |
+| **FULL SCREEN** | Enter clean HUD-free Full Screen mode |
 
 ---
 
