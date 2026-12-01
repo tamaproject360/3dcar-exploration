@@ -14,7 +14,7 @@ import QuarksThrusters from './components/QuarksThrusters.jsx';
 import TireParticles from './components/TireParticles.jsx';
 import ProvingGround from './components/ProvingGround.jsx';
 import DriveController from './components/DriveController.jsx';
-import ExplodedViewController from './components/ExplodedViewController.jsx';
+import ExplodedViewController, { EXPLODED_CALLOUTS } from './components/ExplodedViewController.jsx';
 import ViewModeController from './components/ViewModeController.jsx';
 import PaintWheelPopover from './components/PaintWheelPopover.jsx';
 import PhysicsProps from './components/PhysicsProps.jsx';
@@ -257,6 +257,8 @@ export default function App() {
   const carAssemblyRef = useRef(null);
   const rapierCarBodyRef = useRef(null);
   const glRef = useRef(null);
+  const cameraRef = useRef(null);
+  const explodedAlphaRef = useRef(0);
   const keySpotRef = useRef(null);
   const keySpotTarget = useMemo(() => new THREE.Object3D(), []);
   const keySpotTargetRef = useRef(keySpotTarget);
@@ -270,6 +272,11 @@ export default function App() {
   const [shotFlash, setShotFlash] = useState(false);
   const [shotToast, setShotToast] = useState('');
   const shotTimerRef = useRef(null);
+  const [legendVisible, setLegendVisible] = useState(true);
+  const [fullscreenMode, setFullscreenMode] = useState(false);
+  const [fsToast, setFsToast] = useState('');
+  const fsToastTimerRef = useRef(null);
+  const [showShortcuts, setShowShortcuts] = useState(false);
   const [telemetry, setTelemetry] = useState({ mph: 0, gear: 'P', rpmNorm: 0 });
 
   const [activeCam, setActiveCam] = useState('Hero 3/4');
@@ -318,20 +325,27 @@ export default function App() {
   const handlePostReady = useCallback(() => markReady(['postprocessing', 'n8ao']), [markReady]);
   const handlePtReady = useCallback(() => markReady(['pathtracer']), [markReady]);
 
-  const handleCamPreset = (key) => {
+  const flashFsToast = useCallback((msg, durationMs = 1800) => {
+    clearTimeout(fsToastTimerRef.current);
+    setFsToast(msg);
+    fsToastTimerRef.current = setTimeout(() => setFsToast(''), durationMs);
+  }, []);
+
+  const handleCamPreset = useCallback((key) => {
     soundEngine.playSfx('click');
-    if (driveMode) setDriveMode(false);
+    setDriveMode(false);
     setActiveCam(key);
     setPresetRequest({ key, seq: Date.now() });
-  };
+  }, []);
 
-  const toggleDriveMode = () => {
+  const toggleDriveMode = useCallback(() => {
     setDriveMode((prev) => {
       const next = !prev;
       if (next) {
         soundEngine.preloadAllSfx();
         soundEngine.playSfx('ignition');
         setExplodedView(false);
+        setPaintOpen(false);
         setPathTracerOn(false);
         setTelemetry({ mph: 0, gear: 'P', rpmNorm: 0 });
       } else {
@@ -341,7 +355,7 @@ export default function App() {
       }
       return next;
     });
-  };
+  }, []);
 
   const switchViewMode = useCallback((nextMode) => {
     if (nextMode === viewMode) return;
@@ -360,8 +374,46 @@ export default function App() {
   useEffect(() => () => {
     clearTimeout(fadeTimerRef.current);
     clearTimeout(shotTimerRef.current);
+    clearTimeout(fsToastTimerRef.current);
     soundEngine.stopDriveMotor();
     soundEngine.setBgmEnabled(false);
+  }, []);
+
+  // Sync clean fullscreen state if user exits native browser fullscreen via ESC
+  useEffect(() => {
+    const onFsChange = () => {
+      if (!document.fullscreenElement) {
+        setFullscreenMode(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    soundEngine.playSfx('click');
+    setFullscreenMode((prev) => {
+      const next = !prev;
+      if (next) {
+        setPaintOpen(false);
+        setShowShortcuts(false);
+        if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+          document.documentElement.requestFullscreen().catch(() => {});
+        }
+        flashFsToast('Full Screen — Press H for Shortcuts · F or ESC to Exit', 3200);
+      } else {
+        setShowShortcuts(false);
+        if (document.fullscreenElement && document.exitFullscreen) {
+          document.exitFullscreen().catch(() => {});
+        }
+      }
+      return next;
+    });
+  }, [flashFsToast]);
+
+  const toggleLegend = useCallback(() => {
+    soundEngine.playSfx('click');
+    setLegendVisible((prev) => !prev);
   }, []);
 
   const handlePaintChange = useCallback((hex) => {
@@ -375,7 +427,7 @@ export default function App() {
     }
   }, [viewMode, switchViewMode]);
 
-  const togglePaintOpen = () => {
+  const togglePaintOpen = useCallback(() => {
     soundEngine.playSfx('click');
     setPaintOpen((prev) => {
       const next = !prev;
@@ -384,18 +436,18 @@ export default function App() {
       }
       return next;
     });
-  };
+  }, [viewMode, switchViewMode]);
 
-  const toggleBgm = () => {
+  const toggleBgm = useCallback(() => {
     setBgmOn((prev) => {
       const next = !prev;
       soundEngine.setBgmEnabled(next);
       if (next) soundEngine.playSfx('click');
       return next;
     });
-  };
+  }, []);
 
-  const toggleSfx = () => {
+  const toggleSfx = useCallback(() => {
     setSfxOn((prev) => {
       const next = !prev;
       soundEngine.setSfxEnabled(next);
@@ -405,14 +457,14 @@ export default function App() {
       }
       return next;
     });
-  };
+  }, []);
 
   const handleScreenshot = useCallback(() => {
     const gl = glRef.current;
     if (!gl || !gl.domElement) return;
     soundEngine.playSfx('shutter');
 
-    const canvas = gl.domElement;
+    const srcCanvas = gl.domElement;
     const modeTag = driveMode ? 'drive' : explodedView ? 'exploded' : viewMode;
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     const filename = `hypercar-${modeTag}-${stamp}.png`;
@@ -422,6 +474,81 @@ export default function App() {
     requestAnimationFrame(() => {
       setTimeout(() => setShotFlash(false), 60);
     });
+
+    // Composite WebGL frame + projected 2D Exploded View callout labels so labels appear in PNG
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = srcCanvas.width;
+    outCanvas.height = srcCanvas.height;
+    const ctx = outCanvas.getContext('2d');
+    ctx.drawImage(srcCanvas, 0, 0);
+
+    const labelAlpha = explodedAlphaRef.current;
+    const camera = cameraRef.current;
+    if (labelAlpha > 0.02 && camera) {
+      const dpr = srcCanvas.width / Math.max(1, srcCanvas.clientWidth || window.innerWidth);
+      const fontSize = Math.round(10.5 * dpr);
+      const padX = Math.round(10 * dpr);
+      const padY = Math.round(4.5 * dpr);
+      const proj = new THREE.Vector3();
+
+      ctx.save();
+      ctx.globalAlpha = labelAlpha;
+      ctx.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      for (let i = 0; i < EXPLODED_CALLOUTS.length; i++) {
+        const c = EXPLODED_CALLOUTS[i];
+        proj.set(c.tip[0], c.tip[1], c.tip[2]).project(camera);
+        if (proj.z > 1) continue;
+
+        const px = (proj.x * 0.5 + 0.5) * outCanvas.width;
+        const py = (-proj.y * 0.5 + 0.5) * outCanvas.height;
+        const text = c.name.toUpperCase();
+
+        // Emulate letter-spacing 0.14em cleanly across browsers
+        const letterGap = fontSize * 0.14;
+        let textW = 0;
+        for (let k = 0; k < text.length; k++) {
+          textW += ctx.measureText(text[k]).width + (k < text.length - 1 ? letterGap : 0);
+        }
+
+        const pillW = textW + padX * 2;
+        const pillH = fontSize + padY * 2;
+        const radius = pillH / 2;
+        const left = px - pillW / 2;
+        const top = py - pillH / 2;
+
+        // Pill shadow & background
+        ctx.save();
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+        ctx.shadowBlur = 12 * dpr;
+        ctx.shadowOffsetY = 3 * dpr;
+        ctx.beginPath();
+        ctx.roundRect(left, top, pillW, pillH, radius);
+        ctx.fillStyle = 'rgba(10, 13, 19, 0.88)';
+        ctx.fill();
+        ctx.restore();
+
+        // Crisp pill border
+        ctx.beginPath();
+        ctx.roundRect(left, top, pillW, pillH, radius);
+        ctx.lineWidth = Math.max(1, 1 * dpr);
+        ctx.strokeStyle = 'rgba(215, 225, 240, 0.48)';
+        ctx.stroke();
+
+        // Tracked uppercase label text
+        ctx.fillStyle = '#eef3fa';
+        ctx.textAlign = 'left';
+        let cursorX = px - textW / 2;
+        for (let k = 0; k < text.length; k++) {
+          const ch = text[k];
+          ctx.fillText(ch, cursorX, py + 0.5 * dpr);
+          cursorX += ctx.measureText(ch).width + letterGap;
+        }
+      }
+      ctx.restore();
+    }
 
     const triggerDownload = (url, revoke = false) => {
       const a = document.createElement('a');
@@ -437,16 +564,16 @@ export default function App() {
       shotTimerRef.current = setTimeout(() => setShotToast(''), 2400);
     };
 
-    if (canvas.toBlob) {
-      canvas.toBlob((blob) => {
+    if (outCanvas.toBlob) {
+      outCanvas.toBlob((blob) => {
         if (blob) triggerDownload(URL.createObjectURL(blob), true);
       }, 'image/png');
     } else {
-      triggerDownload(canvas.toDataURL('image/png'), false);
+      triggerDownload(outCanvas.toDataURL('image/png'), false);
     }
   }, [driveMode, explodedView, viewMode]);
 
-  const toggleExplodedView = () => {
+  const toggleExplodedView = useCallback(() => {
     setExplodedView((prev) => {
       const next = !prev;
       if (next) {
@@ -460,7 +587,172 @@ export default function App() {
       }
       return next;
     });
-  };
+  }, [activeCam]);
+
+  // Global keyboard shortcuts (works everywhere, especially in Full Screen mode)
+  useEffect(() => {
+    const camKeys = Object.keys(CAMERA_PRESETS);
+
+    const onKeyDown = (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const tag = e.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      const key = e.key.toLowerCase();
+
+      // Always-available shortcuts (even while driving)
+      if (key === 'f') {
+        e.preventDefault();
+        toggleFullscreen();
+        return;
+      }
+
+      if (key === 'escape') {
+        if (showShortcuts) {
+          setShowShortcuts(false);
+          return;
+        }
+        if (paintOpen) {
+          setPaintOpen(false);
+          return;
+        }
+        if (driveMode) {
+          toggleDriveMode();
+          if (fullscreenMode) flashFsToast('Exited Drive Mode');
+          return;
+        }
+        if (fullscreenMode) {
+          toggleFullscreen();
+        }
+        return;
+      }
+
+      if (key === 'h' || key === '?') {
+        e.preventDefault();
+        setShowShortcuts((v) => !v);
+        return;
+      }
+
+      // While in Drive Mode, reserve WASD, R, Space, and Arrow keys for driving
+      if (driveMode) {
+        if (key === 'x') {
+          toggleDriveMode();
+          if (fullscreenMode) flashFsToast('Exited Drive Mode');
+        } else if (key === 'k') {
+          handleScreenshot();
+        } else if (key === 'm') {
+          toggleBgm();
+          if (fullscreenMode) flashFsToast(bgmOn ? 'BGM OFF' : 'BGM ON');
+        } else if (key === 'n') {
+          toggleSfx();
+          if (fullscreenMode) flashFsToast(sfxOn ? 'SFX OFF' : 'SFX ON');
+        } else if (key === 't') {
+          setThrustersOn((v) => {
+            const next = !v;
+            soundEngine.playSfx(next ? 'thruster' : 'click');
+            if (fullscreenMode) flashFsToast(next ? 'Thrusters ON' : 'Thrusters OFF');
+            return next;
+          });
+        } else if (key === '1') {
+          switchViewMode('showcase');
+          if (fullscreenMode) flashFsToast('View: Showcase');
+        } else if (key === '2') {
+          switchViewMode('wireframe');
+          if (fullscreenMode) flashFsToast('View: Wireframe');
+        } else if (key === '3') {
+          switchViewMode('xray');
+          if (fullscreenMode) flashFsToast('View: X-Ray');
+        }
+        return;
+      }
+
+      // Studio / Full Screen shortcuts (when NOT driving)
+      if (key === 'd') {
+        toggleDriveMode();
+        if (fullscreenMode) flashFsToast('Drive Mode — WASD/Arrows · X or ESC to Exit', 2600);
+      } else if (key === 'e') {
+        toggleExplodedView();
+        if (fullscreenMode) flashFsToast(explodedView ? 'Assembling Vehicle' : 'Exploded View');
+      } else if (key === '1') {
+        switchViewMode('showcase');
+        if (fullscreenMode) flashFsToast('View: Showcase');
+      } else if (key === '2') {
+        switchViewMode('wireframe');
+        if (fullscreenMode) flashFsToast('View: Wireframe');
+      } else if (key === '3') {
+        switchViewMode('xray');
+        if (fullscreenMode) flashFsToast('View: X-Ray');
+      } else if (key === 'v') {
+        const order = ['showcase', 'wireframe', 'xray'];
+        const next = order[(order.indexOf(viewMode) + 1) % order.length];
+        switchViewMode(next);
+        if (fullscreenMode) flashFsToast(`View: ${next.toUpperCase()}`);
+      } else if (key === 'c') {
+        const nextIdx = (camKeys.indexOf(activeCam) + 1) % camKeys.length;
+        const nextCam = camKeys[nextIdx];
+        handleCamPreset(nextCam);
+        if (fullscreenMode) flashFsToast(`Camera: ${nextCam}`);
+      } else if (key >= '4' && key <= '9') {
+        const cam = camKeys[Number(key) - 4];
+        if (cam) {
+          handleCamPreset(cam);
+          if (fullscreenMode) flashFsToast(`Camera: ${cam}`);
+        }
+      } else if (key === 'o') {
+        soundEngine.playSfx('click');
+        setAutoRotate((v) => {
+          const next = !v;
+          if (fullscreenMode) flashFsToast(next ? 'Auto Turn ON' : 'Auto Turn OFF');
+          return next;
+        });
+      } else if (key === 't') {
+        setThrustersOn((v) => {
+          const next = !v;
+          soundEngine.playSfx(next ? 'thruster' : 'click');
+          if (fullscreenMode) flashFsToast(next ? 'Thrusters ON' : 'Thrusters OFF');
+          return next;
+        });
+      } else if (key === 'l') {
+        toggleLegend();
+        if (fullscreenMode) flashFsToast(legendVisible ? 'Legend Hidden' : 'Legend Shown');
+      } else if (key === 'p') {
+        togglePaintOpen();
+      } else if (key === 'm') {
+        toggleBgm();
+        if (fullscreenMode) flashFsToast(bgmOn ? 'BGM OFF' : 'BGM ON');
+      } else if (key === 'n') {
+        toggleSfx();
+        if (fullscreenMode) flashFsToast(sfxOn ? 'SFX OFF' : 'SFX ON');
+      } else if (key === 's' || key === 'k') {
+        handleScreenshot();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    driveMode,
+    explodedView,
+    viewMode,
+    activeCam,
+    fullscreenMode,
+    paintOpen,
+    showShortcuts,
+    legendVisible,
+    bgmOn,
+    sfxOn,
+    toggleFullscreen,
+    toggleDriveMode,
+    toggleExplodedView,
+    switchViewMode,
+    handleCamPreset,
+    toggleLegend,
+    togglePaintOpen,
+    toggleBgm,
+    toggleSfx,
+    handleScreenshot,
+    flashFsToast,
+  ]);
 
   const libEntries = [
     { key: 'csg', label: 'three-bvh-csg (Body Hull)' },
@@ -498,8 +790,9 @@ export default function App() {
           toneMapping: THREE.ACESFilmicToneMapping,
           toneMappingExposure: 1.04,
         }}
-        onCreated={({ gl }) => {
+        onCreated={({ gl, camera }) => {
           glRef.current = gl;
+          cameraRef.current = camera;
           markReady(['drei']);
         }}
       >
@@ -643,6 +936,7 @@ export default function App() {
           driveMode={driveMode}
           viewMode={viewMode}
           carAssemblyRef={carAssemblyRef}
+          labelAlphaRef={explodedAlphaRef}
         />
 
         {/* Showcase / Wireframe / X-Ray View Mode Material & Edge Manager */}
@@ -703,86 +997,120 @@ export default function App() {
       <div className={`view-fade-veil ${viewFading ? 'fading' : ''}`} />
       <div className={`screenshot-flash ${shotFlash ? 'active' : ''}`} />
       {shotToast && <div className="shot-toast">{shotToast}</div>}
+      {fsToast && !shotToast && <div className="fs-toast">{fsToast}</div>}
 
       {/* Top-Center 3 View Buttons: Showcase | Wireframe | X-Ray */}
-      <div className="hud-top-switcher" role="tablist" aria-label="Render view mode">
-        <button
-          role="tab"
-          aria-selected={viewMode === 'showcase'}
-          className={`view-mode-btn ${viewMode === 'showcase' ? 'active' : ''}`}
-          onClick={() => switchViewMode('showcase')}
-        >
-          Showcase
-        </button>
-        <button
-          role="tab"
-          aria-selected={viewMode === 'wireframe'}
-          className={`view-mode-btn wire ${viewMode === 'wireframe' ? 'active' : ''}`}
-          onClick={() => switchViewMode('wireframe')}
-        >
-          Wireframe
-        </button>
-        <button
-          role="tab"
-          aria-selected={viewMode === 'xray'}
-          className={`view-mode-btn xray ${viewMode === 'xray' ? 'active' : ''}`}
-          onClick={() => switchViewMode('xray')}
-        >
-          X-Ray
-        </button>
-      </div>
-
-      {/* Top-Right Compact Audio Controls: BGM & SFX */}
-      <div className="hud-audio-controls" role="group" aria-label="Audio controls">
-        <button
-          className={`audio-btn ${bgmOn ? 'active' : ''}`}
-          onClick={toggleBgm}
-          title="Toggle Upbeat Hip-Hop BGM (136 BPM, Openverse)"
-        >
-          <span className="audio-dot" />
-          BGM
-        </button>
-        <button
-          className={`audio-btn ${sfxOn ? 'active' : ''}`}
-          onClick={toggleSfx}
-          title="Toggle Sports Car V8/Racing Engine & Earshot SFX"
-        >
-          <span className="audio-dot" />
-          SFX
-        </button>
-      </div>
-
-      {/* Bottom-Left Compact Color Legend */}
-      <div className="hud-legend" aria-label="Color legend">
-        <div className="hud-legend-title">{activeLegend.title}</div>
-        <div className="hud-legend-list">
-          {activeLegend.items.map((item) => (
-            <div className="hud-legend-item" key={item.label}>
-              <span
-                className="hud-swatch"
-                style={{
-                  background: item.translucent ? 'rgba(124, 196, 255, 0.25)' : item.color,
-                  borderColor: item.translucent ? '#7cc4ff' : 'rgba(255,255,255,0.28)',
-                  boxShadow: item.glow ? `0 0 8px ${item.glow}` : 'none',
-                }}
-              />
-              <span>{item.label}</span>
-            </div>
-          ))}
+      {!fullscreenMode && (
+        <div className="hud-top-switcher" role="tablist" aria-label="Render view mode">
+          <button
+            role="tab"
+            aria-selected={viewMode === 'showcase'}
+            className={`view-mode-btn ${viewMode === 'showcase' ? 'active' : ''}`}
+            onClick={() => switchViewMode('showcase')}
+          >
+            Showcase
+          </button>
+          <button
+            role="tab"
+            aria-selected={viewMode === 'wireframe'}
+            className={`view-mode-btn wire ${viewMode === 'wireframe' ? 'active' : ''}`}
+            onClick={() => switchViewMode('wireframe')}
+          >
+            Wireframe
+          </button>
+          <button
+            role="tab"
+            aria-selected={viewMode === 'xray'}
+            className={`view-mode-btn xray ${viewMode === 'xray' ? 'active' : ''}`}
+            onClick={() => switchViewMode('xray')}
+          >
+            X-Ray
+          </button>
         </div>
-      </div>
+      )}
+
+      {/* Top-Right Compact Controls: BGM, SFX, Legend Toggle & Full Screen */}
+      {!fullscreenMode && (
+        <div className="hud-audio-controls" role="group" aria-label="Audio and display controls">
+          <button
+            className={`audio-btn ${bgmOn ? 'active' : ''}`}
+            onClick={toggleBgm}
+            title="Toggle Upbeat Hip-Hop BGM (Shortcut: M)"
+          >
+            <span className="audio-dot" />
+            BGM
+          </button>
+          <button
+            className={`audio-btn ${sfxOn ? 'active' : ''}`}
+            onClick={toggleSfx}
+            title="Toggle Sports Car Engine & SFX (Shortcut: N)"
+          >
+            <span className="audio-dot" />
+            SFX
+          </button>
+          <div className="hud-divider" />
+          <button
+            className={`audio-btn legend-toggle-btn ${legendVisible ? 'active' : ''}`}
+            onClick={toggleLegend}
+            title="Toggle Showcase Legend (Shortcut: L)"
+            aria-pressed={legendVisible}
+          >
+            Legend
+          </button>
+          <button
+            className="audio-btn fs-btn"
+            onClick={toggleFullscreen}
+            title="Clean Full Screen Mode — Press H for Keyboard Shortcuts (Shortcut: F)"
+          >
+            <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <polyline points="10 2 14 2 14 6" />
+              <polyline points="6 14 2 14 2 10" />
+              <line x1="14" y1="2" x2="9.5" y2="6.5" />
+              <line x1="2" y1="14" x2="6.5" y2="9.5" />
+            </svg>
+            Full Screen
+          </button>
+        </div>
+      )}
+
+      {/* Bottom-Left Compact Color Legend (toggleable) */}
+      {!fullscreenMode && legendVisible && (
+        <div className="hud-legend" aria-label="Color legend">
+          <div className="hud-legend-title">{activeLegend.title}</div>
+          <div className="hud-legend-list">
+            {activeLegend.items.map((item) => (
+              <div className="hud-legend-item" key={item.label}>
+                <span
+                  className="hud-swatch"
+                  style={{
+                    background: item.translucent ? 'rgba(124, 196, 255, 0.25)' : item.color,
+                    borderColor: item.translucent ? '#7cc4ff' : 'rgba(255,255,255,0.28)',
+                    boxShadow: item.glow ? `0 0 8px ${item.glow}` : 'none',
+                  }}
+                />
+                <span>{item.label}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Top-Left Studio Title */}
-      <div className="hud-top-left">
-        <div className="hud-title">
-          Electric Wedge Hypercar &mdash;{' '}
-          {driveMode ? 'Drive Proving Ground' : explodedView ? 'Exploded Technical View' : 'Cinematic Studio'}
+      {!fullscreenMode && (
+        <div className="hud-top-left">
+          <div className="hud-title">
+            Electric Wedge Hypercar &mdash;{' '}
+            {driveMode ? 'Drive Proving Ground' : explodedView ? 'Exploded Technical View' : 'Cinematic Studio'}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Bottom MPH Speedometer (Visible in Drive Mode) */}
       {driveMode && (
-        <div className="drive-hud" aria-label="Vehicle speed in miles per hour">
+        <div
+          className={`drive-hud ${fullscreenMode ? 'fs-minimal' : ''}`}
+          aria-label="Vehicle speed in miles per hour"
+        >
           <div className="drive-speed-row">
             <span className={`drive-gear ${telemetry.gear === 'BRK' ? 'brk' : ''}`}>
               {telemetry.gear}
@@ -793,86 +1121,94 @@ export default function App() {
           <div className="drive-bar-track">
             <div className="drive-bar-fill" style={{ width: `${rpmBarPct}%` }} />
           </div>
-          <div className="drive-keys-hint">
-            W/S or &uarr;/&darr; Drive &bull; A/D or &larr;/&rarr; Steer &bull; Space Brake &bull; R Reset
-          </div>
+          {!fullscreenMode && (
+            <div className="drive-keys-hint">
+              W/S or &uarr;/&darr; Drive &bull; A/D or &larr;/&rarr; Steer &bull; Space Brake &bull; R Reset
+            </div>
+          )}
         </div>
       )}
 
       {/* Bottom Studio & Drive Controls */}
-      <div className="hud-controls" role="toolbar" aria-label="Studio controls">
-        <button
-          className={`hud-btn drive-btn ${driveMode ? 'active' : ''}`}
-          onClick={toggleDriveMode}
-        >
-          {driveMode ? 'Exit Drive' : 'Drive'}
-        </button>
-
-        <button
-          className={`hud-btn explode-btn ${explodedView ? 'active' : ''}`}
-          onClick={toggleExplodedView}
-        >
-          {explodedView ? 'Assemble' : 'Exploded View'}
-        </button>
-
-        <div className="hud-divider" />
-
-        {Object.keys(CAMERA_PRESETS).map((key) => (
+      {!fullscreenMode && (
+        <div className="hud-controls" role="toolbar" aria-label="Studio controls">
           <button
-            key={key}
-            className={`hud-btn ${!driveMode && activeCam === key ? 'active' : ''}`}
-            onClick={() => handleCamPreset(key)}
+            className={`hud-btn drive-btn ${driveMode ? 'active' : ''}`}
+            onClick={toggleDriveMode}
+            title="Drive Mode (Shortcut: D)"
           >
-            {key}
+            {driveMode ? 'Exit Drive' : 'Drive'}
           </button>
-        ))}
 
-        <div className="hud-divider" />
-
-        {!driveMode && (
           <button
-            className={`hud-btn ${autoRotate ? 'active' : ''}`}
+            className={`hud-btn explode-btn ${explodedView ? 'active' : ''}`}
+            onClick={toggleExplodedView}
+            title="Exploded View (Shortcut: E)"
+          >
+            {explodedView ? 'Assemble' : 'Exploded View'}
+          </button>
+
+          <div className="hud-divider" />
+
+          {Object.keys(CAMERA_PRESETS).map((key) => (
+            <button
+              key={key}
+              className={`hud-btn ${!driveMode && activeCam === key ? 'active' : ''}`}
+              onClick={() => handleCamPreset(key)}
+            >
+              {key}
+            </button>
+          ))}
+
+          <div className="hud-divider" />
+
+          {!driveMode && (
+            <button
+              className={`hud-btn ${autoRotate ? 'active' : ''}`}
+              onClick={() => {
+                soundEngine.playSfx('click');
+                setAutoRotate((v) => !v);
+              }}
+              title="Toggle Auto Turn (Shortcut: O)"
+            >
+              Auto Turn
+            </button>
+          )}
+
+          <button
+            className={`hud-btn ${thrustersOn ? 'active' : ''}`}
             onClick={() => {
-              soundEngine.playSfx('click');
-              setAutoRotate((v) => !v);
+              setThrustersOn((v) => {
+                const next = !v;
+                soundEngine.playSfx(next ? 'thruster' : 'click');
+                return next;
+              });
             }}
+            title="Toggle Rear Thrusters (Shortcut: T)"
           >
-            Auto Turn
+            Thrusters
           </button>
-        )}
 
-        <button
-          className={`hud-btn ${thrustersOn ? 'active' : ''}`}
-          onClick={() => {
-            setThrustersOn((v) => {
-              const next = !v;
-              soundEngine.playSfx(next ? 'thruster' : 'click');
-              return next;
-            });
-          }}
-        >
-          Thrusters
-        </button>
+          <button
+            className={`hud-btn paint-btn ${paintOpen ? 'active' : ''}`}
+            onClick={togglePaintOpen}
+            title="Change metallic body paint color (Shortcut: P)"
+          >
+            <span className="paint-btn-dot" style={{ backgroundColor: paintColor }} />
+            Paint
+          </button>
 
-        <button
-          className={`hud-btn paint-btn ${paintOpen ? 'active' : ''}`}
-          onClick={togglePaintOpen}
-          title="Change metallic body paint color"
-        >
-          <span className="paint-btn-dot" style={{ backgroundColor: paintColor }} />
-          Paint
-        </button>
+          <div className="hud-divider" />
 
-        <div className="hud-divider" />
-
-        <button
-          className="hud-btn shot-btn"
-          onClick={handleScreenshot}
-          title="Download clean PNG screenshot"
-        >
-          Screenshot
-        </button>
-      </div>
+          <button
+            className="hud-btn shot-btn"
+            onClick={handleScreenshot}
+            title="Download clean PNG screenshot (Shortcut: S or K)"
+          >
+            Screenshot
+          </button>
+        </div>
+      )}
 
       {/* Interactive Circular Color Wheel Paint Popover */}
       <PaintWheelPopover
@@ -881,6 +1217,40 @@ export default function App() {
         onChange={handlePaintChange}
         onClose={() => setPaintOpen(false)}
       />
+
+      {/* Keyboard Shortcuts Reference Overlay (Press H or ?) */}
+      {showShortcuts && (
+        <div className="shortcuts-modal" role="dialog" aria-label="Keyboard shortcuts">
+          <div className="shortcuts-header">
+            <span>Keyboard Shortcuts</span>
+            <button
+              type="button"
+              className="paint-close-btn"
+              onClick={() => setShowShortcuts(false)}
+              aria-label="Close shortcuts"
+            >
+              &times;
+            </button>
+          </div>
+          <div className="shortcuts-grid">
+            <div><kbd>F</kbd> Full Screen</div>
+            <div><kbd>ESC</kbd> Exit Mode / FS</div>
+            <div><kbd>D</kbd> Enter Drive</div>
+            <div><kbd>X</kbd> Exit Drive</div>
+            <div><kbd>E</kbd> Exploded View</div>
+            <div><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> View Modes</div>
+            <div><kbd>V</kbd> Cycle Views</div>
+            <div><kbd>C</kbd> / <kbd>4-9</kbd> Cameras</div>
+            <div><kbd>O</kbd> Auto Turn</div>
+            <div><kbd>T</kbd> Thrusters</div>
+            <div><kbd>P</kbd> Paint Wheel</div>
+            <div><kbd>L</kbd> Toggle Legend</div>
+            <div><kbd>S</kbd> / <kbd>K</kbd> Screenshot</div>
+            <div><kbd>M</kbd> / <kbd>N</kbd> BGM / SFX</div>
+            <div><kbd>H</kbd> Show / Hide Help</div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

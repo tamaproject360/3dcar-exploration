@@ -16,7 +16,7 @@ function staggeredEase(progress, start, end) {
 }
 
 // 8 Callout definitions: anchor directly on each part + crisp non-overlapping elbow & label tip
-const CALLOUTS = [
+export const EXPLODED_CALLOUTS = [
   {
     id: 'cab',
     name: 'Cab',
@@ -75,14 +75,20 @@ const CALLOUTS = [
   },
 ];
 
-export default function ExplodedViewController({ exploded, driveMode, viewMode = 'showcase', carAssemblyRef }) {
+export default function ExplodedViewController({
+  exploded,
+  driveMode,
+  viewMode = 'showcase',
+  carAssemblyRef,
+  labelAlphaRef,
+}) {
   const progressRef = useRef(0);
   const wasActiveRef = useRef(false);
   const [labelOpacity, setLabelOpacity] = useState(0);
   const lastOpacityEmitRef = useRef(-1);
 
   const lineObjects = useMemo(() => {
-    return CALLOUTS.map((c) => {
+    return EXPLODED_CALLOUTS.map((c) => {
       const geom = new THREE.BufferGeometry().setFromPoints([
         new THREE.Vector3(...c.anchor),
         new THREE.Vector3(...c.elbow),
@@ -198,6 +204,7 @@ export default function ExplodedViewController({ exploded, driveMode, viewMode =
 
     // Fade in thin leader lines & small callout labels smoothly once parts separate
     const alpha = THREE.MathUtils.clamp((p - 0.52) / 0.38, 0, 1);
+    if (labelAlphaRef) labelAlphaRef.current = alpha;
     for (let i = 0; i < lineObjects.length; i++) {
       lineObjects[i].material.opacity = alpha * 0.78;
       lineObjects[i].visible = alpha > 0.01;
@@ -210,13 +217,14 @@ export default function ExplodedViewController({ exploded, driveMode, viewMode =
     }
 
     if (p === 0 && target === 0) {
+      if (labelAlphaRef) labelAlphaRef.current = 0;
       wasActiveRef.current = false;
     }
   });
 
   return (
     <group>
-      {CALLOUTS.map((c, idx) => (
+      {EXPLODED_CALLOUTS.map((c, idx) => (
         <group key={c.id}>
           <primitive object={lineObjects[idx]} />
           {labelOpacity > 0.02 && (
