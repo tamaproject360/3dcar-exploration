@@ -816,61 +816,117 @@ html, body, #root {
   }
 }
 
-/* Modular Vehicle Selector Pills (auto-shown when 2+ vehicles are registered) */
-.vehicle-selector {
-  margin-top: 10px;
+/* Modular Vehicle Carousel Arrows (Left & Right viewport edges) */
+.hud-vehicle-counter {
+  color: rgba(230, 236, 246, 0.45);
+  font-variant-numeric: tabular-nums;
+}
+
+.vehicle-carousel-arrow {
+  position: fixed;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 24;
+  appearance: none;
+  width: 44px;
+  height: 108px;
   display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
-  padding: 4px;
+  justify-content: center;
   border-radius: 999px;
-  background: rgba(12, 15, 21, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(12, 15, 21, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: rgba(232, 238, 248, 0.78);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+  cursor: pointer;
+  transition: all 0.22s cubic-bezier(0.22, 1, 0.36, 1);
   pointer-events: auto;
 }
 
-.vehicle-pill {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: rgba(215, 222, 232, 0.74);
+.vehicle-carousel-arrow.prev {
+  left: 18px;
+}
+
+.vehicle-carousel-arrow.next {
+  right: 18px;
+}
+
+.vehicle-carousel-arrow svg {
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.vehicle-carousel-arrow:hover {
+  color: #ffffff;
+  background: rgba(22, 28, 40, 0.84);
+  border-color: rgba(255, 255, 255, 0.34);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.56), 0 0 18px rgba(255, 255, 255, 0.08);
+  transform: translateY(-50%) scale(1.04);
+}
+
+.vehicle-carousel-arrow.prev:hover svg {
+  transform: translateX(-2px);
+}
+
+.vehicle-carousel-arrow.next:hover svg {
+  transform: translateX(2px);
+}
+
+.vehicle-carousel-arrow:active {
+  transform: translateY(-50%) scale(0.97);
+}
+
+.vehicle-arrow-tooltip {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(12, 15, 21, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: rgba(238, 242, 248, 0.92);
   font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  padding: 5px 11px;
-  border-radius: 999px;
-  cursor: pointer;
-  transition: all 0.2s ease;
   white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
 }
 
-.vehicle-pill:hover {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.08);
+.vehicle-carousel-arrow.prev .vehicle-arrow-tooltip {
+  left: 54px;
+  transform: translate(-6px, -50%);
 }
 
-.vehicle-pill.active {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.16);
-  border-color: rgba(255, 255, 255, 0.26);
-  box-shadow: 0 0 12px rgba(255, 255, 255, 0.12);
+.vehicle-carousel-arrow.next .vehicle-arrow-tooltip {
+  right: 54px;
+  transform: translate(6px, -50%);
 }
 
-.vehicle-pill-cat {
-  font-size: 9px;
-  font-weight: 500;
-  letter-spacing: 0.09em;
-  color: rgba(200, 210, 225, 0.56);
-  padding-left: 5px;
-  border-left: 1px solid rgba(255, 255, 255, 0.14);
+.vehicle-carousel-arrow.prev:hover .vehicle-arrow-tooltip,
+.vehicle-carousel-arrow.next:hover .vehicle-arrow-tooltip {
+  opacity: 1;
+  transform: translate(0, -50%);
+}
+
+@media (max-width: 640px) {
+  .vehicle-carousel-arrow {
+    width: 36px;
+    height: 76px;
+  }
+  .vehicle-carousel-arrow.prev {
+    left: 10px;
+  }
+  .vehicle-carousel-arrow.next {
+    right: 10px;
+  }
+  .vehicle-arrow-tooltip {
+    display: none;
+  }
 }
 
 /* Modular Drive Stage Selector Pills (Top-Left in Drive Mode) */
@@ -1038,4 +1094,256 @@ html, body, #root {
   font-size: 9.5px;
   letter-spacing: 0.06em;
   color: rgba(190, 202, 218, 0.54);
+}
+
+/* ============================================================================
+   3D FLOATING ISLAND STAGE CAROUSEL MODAL
+   ============================================================================ */
+.stage-carousel-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: radial-gradient(circle at 50% 48%, rgba(18, 24, 36, 0.72) 0%, rgba(5, 7, 11, 0.90) 74%);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  animation: stageModalFadeIn 0.22s ease;
+}
+
+@keyframes stageModalFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.stage-carousel-modal {
+  position: relative;
+  width: min(880px, 94vw);
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 20px 26px 22px;
+  border-radius: 26px;
+  background: radial-gradient(circle at 50% 42%, rgba(28, 34, 46, 0.92) 0%, rgba(10, 13, 20, 0.96) 72%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.stage-carousel-topbar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.stage-carousel-kicker {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: rgba(205, 214, 228, 0.68);
+}
+
+.stage-carousel-counter {
+  color: rgba(205, 214, 228, 0.42);
+  font-variant-numeric: tabular-nums;
+}
+
+.stage-carousel-close {
+  appearance: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(230, 236, 246, 0.8);
+  font-size: 20px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.stage-carousel-close:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+/* Stage Title Floating Above the 3D Island */
+.stage-island-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  z-index: 4;
+  margin-top: 2px;
+  animation: stageTitleSlideIn 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes stageTitleSlideIn {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.stage-island-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.stage-island-accent-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.stage-island-title {
+  font-size: clamp(22px, 3vw, 28px);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #f8fafc;
+  text-shadow: 0 4px 20px rgba(0, 0, 0, 0.55);
+}
+
+.stage-island-badges {
+  margin-top: 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: rgba(203, 213, 225, 0.72);
+}
+
+/* 3D Floating Island Canvas Stage */
+.stage-carousel-viewport {
+  position: relative;
+  width: 100%;
+  height: clamp(270px, 44vh, 390px);
+  margin: 4px 0 6px;
+}
+
+.stage-carousel-viewport.island-hovered {
+  cursor: pointer;
+}
+
+.stage-carousel-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 6;
+  appearance: none;
+  width: 44px;
+  height: 92px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(14, 18, 27, 0.68);
+  color: rgba(235, 240, 248, 0.85);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+}
+
+.stage-carousel-nav.prev {
+  left: 6px;
+}
+
+.stage-carousel-nav.next {
+  right: 6px;
+}
+
+.stage-carousel-nav:hover {
+  color: #ffffff;
+  background: rgba(28, 36, 52, 0.9);
+  border-color: rgba(255, 255, 255, 0.38);
+  transform: translateY(-50%) scale(1.05);
+}
+
+.stage-carousel-nav:active {
+  transform: translateY(-50%) scale(0.96);
+}
+
+.stage-carousel-footer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  text-align: center;
+}
+
+.stage-carousel-desc {
+  max-width: 560px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: rgba(203, 213, 225, 0.74);
+}
+
+.stage-carousel-confirm {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 20px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f8fafc;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.stage-carousel-confirm:hover,
+.stage-carousel-confirm.hovered {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: var(--stage-accent, rgba(255, 255, 255, 0.5));
+  box-shadow: 0 0 22px rgba(255, 255, 255, 0.12);
+  transform: translateY(-1px);
+}
+
+.stage-carousel-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.stage-carousel-dot {
+  appearance: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  border: none;
+  background: rgba(255, 255, 255, 0.22);
+  cursor: pointer;
+  transition: all 0.22s ease;
+}
+
+.stage-carousel-dot:hover {
+  background: rgba(255, 255, 255, 0.5);
+}
+
+.stage-carousel-dot.active {
+  width: 24px;
 }

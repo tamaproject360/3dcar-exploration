@@ -15,6 +15,17 @@ const _currentLookAt = new THREE.Vector3(0, 0.72, 2.0);
 const _carQuat = new THREE.Quaternion();
 const _carEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
+function safeSetKinematicPose(body, pos, rot) {
+  if (!body) return;
+  try {
+    if (typeof body.isValid === 'function' && !body.isValid()) return;
+    body.setNextKinematicTranslation(pos);
+    body.setNextKinematicRotation(rot);
+  } catch {
+    // Ignore transient freed Rapier WASM handle during Physics teardown/remount
+  }
+}
+
 export default function DriveController({
   enabled,
   vehicle,
@@ -183,17 +194,23 @@ export default function DriveController({
         camera.updateProjectionMatrix();
       }
 
-      // Restore studio spotlight & Rapier collider to origin
+      // Restore studio spotlight (scaled to vehicle length) & Rapier collider to origin
+      const studioScale = Math.max(1, (spec.length || 4.6) / 4.6);
       if (followLightRef?.current) {
-        followLightRef.current.position.set(-4.2, 6.8, 3.6);
+        followLightRef.current.position.set(
+          -4.2 * studioScale,
+          6.8 * Math.min(studioScale, 2.0),
+          3.6 * studioScale
+        );
       }
       if (followLightTargetRef?.current) {
         followLightTargetRef.current.position.set(0, 0, 0);
       }
-      if (rapierCarBodyRef?.current) {
-        rapierCarBodyRef.current.setNextKinematicTranslation({ x: 0, y: 0, z: 0 });
-        rapierCarBodyRef.current.setNextKinematicRotation({ x: 0, y: 0, z: 0, w: 1 });
-      }
+      safeSetKinematicPose(
+        rapierCarBodyRef?.current,
+        { x: 0, y: 0, z: 0 },
+        { x: 0, y: 0, z: 0, w: 1 }
+      );
       soundEngine.stopDriveMotor();
     }
   }, [
@@ -451,13 +468,11 @@ export default function DriveController({
     if (rapierCarBodyRef?.current) {
       _carEuler.set(s.pitch, s.heading, s.roll, 'YXZ');
       _carQuat.setFromEuler(_carEuler);
-      rapierCarBodyRef.current.setNextKinematicTranslation({ x: s.x, y: s.heaveY, z: s.z });
-      rapierCarBodyRef.current.setNextKinematicRotation({
-        x: _carQuat.x,
-        y: _carQuat.y,
-        z: _carQuat.z,
-        w: _carQuat.w,
-      });
+      safeSetKinematicPose(
+        rapierCarBodyRef.current,
+        { x: s.x, y: s.heaveY, z: s.z },
+        { x: _carQuat.x, y: _carQuat.y, z: _carQuat.z, w: _carQuat.w }
+      );
     }
 
     if (followLightRef?.current) {

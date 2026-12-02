@@ -166,6 +166,15 @@ export default function PhysicsProps({
     onReady?.();
   }, [onReady]);
 
+  // Clear stale Rapier WASM RigidBody ref on unmount so DriveController never touches a freed pointer
+  useEffect(() => {
+    return () => {
+      if (carBodyRef) {
+        carBodyRef.current = null;
+      }
+    };
+  }, [carBodyRef]);
+
   if (!active) return null;
 
   const activeColliders =

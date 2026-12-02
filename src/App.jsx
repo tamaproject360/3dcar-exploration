@@ -35,7 +35,8 @@ import PhysicsProps from './components/PhysicsProps.jsx';
 import PostEffects from './components/PostEffects.jsx';
 import PathTracerEngine from './components/PathTracerEngine.jsx';
 import VehicleSelector from './components/VehicleSelector.jsx';
-import { StageSelectorPills, StagePickerPopover } from './components/StageSelector.jsx';
+import { StageSelectorPills } from './components/StageSelector.jsx';
+import StageCarouselModal from './components/StageCarouselModal.jsx';
 
 function createInitialDriveState(spec = {}) {
   const frontR = spec.frontWheelR ?? 0.355;
@@ -59,14 +60,88 @@ function createInitialDriveState(spec = {}) {
   };
 }
 
-function VehicleStage({ vehicle, initialPaintColor, fanAnimate, driveMode, carAssemblyRef, onReady }) {
-  const [assembly, setAssembly] = useState(null);
+const ZERO_VEC = new THREE.Vector3(0, 0, 0);
+
+function getCameraHorizontalRight(camera) {
+  const right = new THREE.Vector3(1, 0, 0);
+  if (camera?.quaternion) {
+    right.applyQuaternion(camera.quaternion);
+  }
+  right.y = 0;
+  if (right.lengthSq() < 1e-4) {
+    right.set(1, 0, 0);
+  } else {
+    right.normalize();
+  }
+  return right;
+}
+
+function disposeSlotAssembly(assembly) {
+  if (!assembly) return;
+  if (typeof assembly.dispose === 'function') assembly.dispose();
+  else disposeVehicleAssembly(assembly);
+}
+
+function VehicleStage({
+  vehicle,
+  slideRequest,
+  initialPaintColor,
+  fanAnimate,
+  driveMode,
+  carAssemblyRef,
+  onReady,
+}) {
+  const { camera } = useThree();
+  const stageRootRef = useRef(null);
+  const activeSlotRef = useRef(null);
+  const outgoingSlotsRef = useRef([]);
+  const prevVehicleLengthRef = useRef(vehicle?.spec?.length || 4.6);
+
   const paintOnMountRef = useRef(initialPaintColor);
   paintOnMountRef.current = initialPaintColor;
 
+  const slideDirRef = useRef(0);
+  slideDirRef.current = slideRequest?.dir || 0;
+
+  const driveModeRef = useRef(driveMode);
+  driveModeRef.current = driveMode;
+
+  const threeCamRef = useRef(camera);
+  threeCamRef.current = camera;
+
   useEffect(() => {
     let cancelled = false;
-    let builtAssembly = null;
+    const dir = slideDirRef.current;
+    const isDriving = driveModeRef.current;
+    const activeCam = threeCamRef.current;
+    const prevLen = prevVehicleLengthRef.current || 4.6;
+    const nextLen = vehicle?.spec?.length || 4.6;
+    const slideDist = Math.max(13.0, Math.max(prevLen, nextLen) * 1.65 + 3.0);
+
+    // Move currently visible vehicle into outgoing slide queue (or dispose if no slide requested)
+    if (activeSlotRef.current) {
+      const prevSlot = activeSlotRef.current;
+      activeSlotRef.current = null;
+      if (carAssemblyRef.current === prevSlot.assembly) {
+        carAssemblyRef.current = null;
+      }
+
+      if (dir !== 0 && !isDriving) {
+        const camRight = getCameraHorizontalRight(activeCam);
+        outgoingSlotsRef.current.push({
+          assembly: prevSlot.assembly,
+          wrapper: prevSlot.wrapper,
+          startPos: prevSlot.wrapper.position.clone(),
+          endPos: camRight.multiplyScalar(-dir * slideDist),
+          elapsed: 0,
+          duration: 0.56,
+        });
+      } else {
+        stageRootRef.current?.remove(prevSlot.wrapper);
+        prevSlot.wrapper.remove(prevSlot.assembly.group);
+        disposeSlotAssembly(prevSlot.assembly);
+      }
+    }
 
     const mountVehicle = async () => {
       const builder =
@@ -76,10 +151,9 @@ function VehicleStage({ vehicle, initialPaintColor, fanAnimate, driveMode, carAs
 
       if (cancelled) return;
 
-      builtAssembly = await builder();
+      const builtAssembly = await builder();
       if (cancelled) {
-        if (builtAssembly?.dispose) builtAssembly.dispose();
-        else disposeVehicleAssembly(builtAssembly);
+        disposeSlotAssembly(builtAssembly);
         return;
       }
 
@@ -87,8 +161,30 @@ function VehicleStage({ vehicle, initialPaintColor, fanAnimate, driveMode, carAs
         applyVehiclePaintColor(builtAssembly, paintOnMountRef.current);
       }
 
+      const wrapper = new THREE.Group();
+      wrapper.name = `VehicleSlideWrapper_${vehicle.id}`;
+      wrapper.add(builtAssembly.group);
+
+      const enterRight = getCameraHorizontalRight(threeCamRef.current);
+      const shouldSlide = dir !== 0 && !driveModeRef.current;
+      const startPos = shouldSlide
+        ? enterRight.multiplyScalar(dir * slideDist)
+        : new THREE.Vector3(0, 0, 0);
+      wrapper.position.copy(startPos);
+
+      stageRootRef.current?.add(wrapper);
+
+      activeSlotRef.current = {
+        vehicle,
+        assembly: builtAssembly,
+        wrapper,
+        startPos,
+        elapsed: 0,
+        duration: 0.62,
+        sliding: shouldSlide,
+      };
+      prevVehicleLengthRef.current = nextLen;
       carAssemblyRef.current = builtAssembly;
-      setAssembly(builtAssembly);
       onReady?.(builtAssembly);
     };
 
@@ -96,28 +192,81 @@ function VehicleStage({ vehicle, initialPaintColor, fanAnimate, driveMode, carAs
 
     return () => {
       cancelled = true;
-      if (builtAssembly) {
-        if (carAssemblyRef.current === builtAssembly) {
-          carAssemblyRef.current = null;
-        }
-        if (builtAssembly.dispose) builtAssembly.dispose();
-        else disposeVehicleAssembly(builtAssembly);
-      }
-      setAssembly(null);
     };
   }, [vehicle, carAssemblyRef, onReady]);
 
-  // Idle fan rotation in Studio Mode (DriveController handles RPM-linked fan spin in Drive Mode)
-  useFrame((_, delta) => {
-    if (!fanAnimate || driveMode || !assembly?.fanRotors?.length) return;
-    const dt = Math.min(delta, 0.05);
-    for (let i = 0; i < assembly.fanRotors.length; i++) {
-      assembly.fanRotors[i].rotation.z += dt * (i % 2 === 0 ? 2.4 : -2.4);
+  // Final cleanup on unmount only (StrictMode-safe without breaking cross-slide transitions)
+  useEffect(() => {
+    const root = stageRootRef.current;
+    return () => {
+      if (activeSlotRef.current) {
+        const slot = activeSlotRef.current;
+        if (carAssemblyRef.current === slot.assembly) {
+          carAssemblyRef.current = null;
+        }
+        root?.remove(slot.wrapper);
+        slot.wrapper.remove(slot.assembly.group);
+        disposeSlotAssembly(slot.assembly);
+        activeSlotRef.current = null;
+      }
+      for (const out of outgoingSlotsRef.current) {
+        root?.remove(out.wrapper);
+        out.wrapper.remove(out.assembly.group);
+        disposeSlotAssembly(out.assembly);
+      }
+      outgoingSlotsRef.current = [];
+    };
+  }, [carAssemblyRef]);
+
+  useFrame((_, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
+
+    // Animate departing vehicles sliding smoothly off-screen, then dispose GPU assets cleanly
+    const outgoing = outgoingSlotsRef.current;
+    for (let i = outgoing.length - 1; i >= 0; i--) {
+      const slot = outgoing[i];
+      slot.elapsed += dt;
+      const t = Math.min(1, slot.elapsed / slot.duration);
+      const ease = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      slot.wrapper.position.lerpVectors(slot.startPos, slot.endPos, ease);
+
+      if (t >= 1 || driveMode) {
+        stageRootRef.current?.remove(slot.wrapper);
+        slot.wrapper.remove(slot.assembly.group);
+        disposeSlotAssembly(slot.assembly);
+        outgoing.splice(i, 1);
+      }
+    }
+
+    // Animate arriving vehicle gliding onto turntable center (0, 0, 0)
+    const active = activeSlotRef.current;
+    if (active) {
+      if (active.sliding) {
+        if (driveMode) {
+          active.wrapper.position.set(0, 0, 0);
+          active.sliding = false;
+        } else {
+          active.elapsed += dt;
+          const t = Math.min(1, active.elapsed / active.duration);
+          const ease = 1 - Math.pow(1 - t, 4);
+          active.wrapper.position.lerpVectors(active.startPos, ZERO_VEC, ease);
+          if (t >= 1) {
+            active.wrapper.position.set(0, 0, 0);
+            active.sliding = false;
+          }
+        }
+      }
+
+      // Idle fan rotation in Studio Mode (DriveController handles RPM-linked fan spin in Drive Mode)
+      if (fanAnimate && !driveMode && active.assembly?.fanRotors?.length) {
+        for (let i = 0; i < active.assembly.fanRotors.length; i++) {
+          active.assembly.fanRotors[i].rotation.z += dt * (i % 2 === 0 ? 2.4 : -2.4);
+        }
+      }
     }
   });
 
-  if (!assembly?.group) return null;
-  return <primitive object={assembly.group} />;
+  return <group ref={stageRootRef} name="VehicleCarouselStageRoot" />;
 }
 
 function FollowFloorBounceLights({ vehicle, driveStateRef }) {
@@ -276,7 +425,7 @@ function StudioCameraRig({ controlsRef, cameraConfig, presetRequest, userAutoRot
   useFrame((_, delta) => {
     if (!enabled || !lerpState.current || !controlsRef.current) return;
     const st = lerpState.current;
-    st.progress = Math.min(1, st.progress + Math.min(delta, 0.05) * 1.4);
+    st.progress = Math.min(1, st.progress + Math.min(delta, 0.05) * 1.75);
     const s = st.progress * st.progress * (3 - 2 * st.progress);
     camera.position.lerpVectors(st.startPos, st.endPos, s);
     controlsRef.current.target.lerpVectors(st.startTarget, st.endTarget, s);
@@ -310,6 +459,7 @@ function StudioCameraRig({ controlsRef, cameraConfig, presetRequest, userAutoRot
 
 export default function App() {
   const [selectedVehicleId, setSelectedVehicleId] = useState(DEFAULT_VEHICLE_ID);
+  const [vehicleSlide, setVehicleSlide] = useState({ dir: 0, seq: 0 });
   const [selectedStageId, setSelectedStageId] = useState(DEFAULT_STAGE_ID);
   const [stagePickerOpen, setStagePickerOpen] = useState(false);
 
@@ -414,12 +564,13 @@ export default function App() {
     fsToastTimerRef.current = setTimeout(() => setFsToast(''), durationMs);
   }, []);
 
-  const handleSelectVehicle = useCallback((nextId) => {
+  const handleSelectVehicle = useCallback((nextId, slideDir = 0) => {
     if (nextId === selectedVehicleId) return;
     const nextVehicle = getVehicleById(nextId);
     soundEngine.playSfx('mode');
     soundEngine.stopDriveMotor();
 
+    setVehicleSlide({ dir: slideDir, seq: Date.now() });
     setSelectedVehicleId(nextVehicle.id);
     setDriveMode(false);
     setExplodedView(false);
@@ -446,6 +597,13 @@ export default function App() {
     }
   }, [selectedVehicleId, fullscreenMode, flashFsToast]);
 
+  const handleCycleVehicle = useCallback((delta) => {
+    if (VEHICLE_REGISTRY.length <= 1) return;
+    const curIdx = VEHICLE_REGISTRY.findIndex((v) => v.id === activeVehicle.id);
+    const nextIdx = (curIdx + delta + VEHICLE_REGISTRY.length) % VEHICLE_REGISTRY.length;
+    handleSelectVehicle(VEHICLE_REGISTRY[nextIdx].id, delta);
+  }, [activeVehicle.id, handleSelectVehicle]);
+
   const handleCamPreset = useCallback((key) => {
     soundEngine.playSfx('click');
     setDriveMode(false);
@@ -454,25 +612,19 @@ export default function App() {
   }, []);
 
   const toggleDriveMode = useCallback(() => {
-    setDriveMode((prev) => {
-      const next = !prev;
-      if (next) {
-        soundEngine.preloadAllSfx();
-        soundEngine.playSfx('ignition');
-        setExplodedView(false);
-        setPaintOpen(false);
-        setStagePickerOpen(false);
-        setPathTracerOn(false);
-        setTelemetry({ mph: 0, gear: 'P', rpmNorm: 0 });
-      } else {
-        soundEngine.playSfx('click');
-        setStagePickerOpen(false);
-        setPresetRequest({ key: initialCamKey, seq: Date.now() });
-        setActiveCam(initialCamKey);
-      }
-      return next;
-    });
-  }, [initialCamKey]);
+    if (driveMode) {
+      soundEngine.playSfx('click');
+      setDriveMode(false);
+      setStagePickerOpen(false);
+      setPresetRequest({ key: initialCamKey, seq: Date.now() });
+      setActiveCam(initialCamKey);
+      return;
+    }
+    // Opening Drive Mode from Studio first presents the 3D Floating Island Stage Carousel
+    soundEngine.playSfx('click');
+    setPaintOpen(false);
+    setStagePickerOpen(true);
+  }, [driveMode, initialCamKey]);
 
   const handleSelectStage = useCallback((nextStageId) => {
     if (nextStageId === selectedStageId) return;
@@ -796,10 +948,7 @@ export default function App() {
 
       // Cycle registered vehicles with [ and ]
       if ((key === '[' || key === ']') && VEHICLE_REGISTRY.length > 1) {
-        const curIdx = VEHICLE_REGISTRY.findIndex((v) => v.id === activeVehicle.id);
-        const delta = key === ']' ? 1 : -1;
-        const nextIdx = (curIdx + delta + VEHICLE_REGISTRY.length) % VEHICLE_REGISTRY.length;
-        handleSelectVehicle(VEHICLE_REGISTRY[nextIdx].id);
+        handleCycleVehicle(key === ']' ? 1 : -1);
         return;
       }
 
@@ -854,7 +1003,7 @@ export default function App() {
       // Studio / Full Screen shortcuts (when NOT driving)
       if (key === 'd') {
         toggleDriveMode();
-        if (fullscreenMode) flashFsToast('Drive Mode — WASD/Arrows · X or ESC to Exit', 2600);
+        if (fullscreenMode) flashFsToast('Choose Stage Island · Click Island or Enter to Drive', 2400);
       } else if (key === 'e' && canExplode) {
         toggleExplodedView();
         if (fullscreenMode) flashFsToast(explodedView ? 'Assembling Vehicle' : 'Exploded View');
@@ -938,7 +1087,7 @@ export default function App() {
     toggleExplodedView,
     switchViewMode,
     handleCamPreset,
-    handleSelectVehicle,
+    handleCycleVehicle,
     handleSelectStage,
     toggleStagePicker,
     toggleLegend,
@@ -951,6 +1100,9 @@ export default function App() {
 
   const showStudioFloor = !(driveMode && activeStage.hideStudioFloorInDrive);
   const rpmBarPct = Math.min(100, Math.max(6, (telemetry.rpmNorm ?? 0) * 100));
+  // Automatically scale studio fog & key lighting envelope for large vehicles (e.g. 12m buses)
+  // while keeping standard ~4.6m cars at scale = 1.0 (100% identical studio look).
+  const studioScale = Math.max(1, (activeVehicle.spec?.length || 4.6) / 4.6);
   const resolvedLegends = useMemo(
     () => resolveVehicleLegends(activeVehicle, paintColor),
     [activeVehicle, paintColor]
@@ -982,22 +1134,22 @@ export default function App() {
             attach="fog"
             args={[
               driveMode ? stageAtmo.fogColor : '#06070a',
-              driveMode ? stageAtmo.fogNear : explodedView ? 14 : 7.5,
-              driveMode ? stageAtmo.fogFar : explodedView ? 34 : 22,
+              driveMode ? stageAtmo.fogNear : (explodedView ? 14 : 7.5) * studioScale,
+              driveMode ? stageAtmo.fogFar : (explodedView ? 34 : 22) * studioScale,
             ]}
           />
         )}
 
         {/* Dramatic Studio / Stage-Adaptive Lighting Rig */}
         <ambientLight
-          intensity={driveMode ? stageAtmo.ambientIntensity : 0.14}
-          color={driveMode ? stageAtmo.ambientColor : '#c8d6eb'}
+          intensity={driveMode ? stageAtmo.ambientIntensity : studioScale > 1.2 ? 0.42 : 0.14}
+          color={driveMode ? stageAtmo.ambientColor : '#d8e4f8'}
         />
         <hemisphereLight
           args={[
-            driveMode ? stageAtmo.hemiSkyColor : '#dce6f7',
-            driveMode ? stageAtmo.hemiGroundColor : '#090b0f',
-            driveMode ? stageAtmo.hemiIntensity : 0.42,
+            driveMode ? stageAtmo.hemiSkyColor : '#e6eefc',
+            driveMode ? stageAtmo.hemiGroundColor : studioScale > 1.2 ? '#1e2430' : '#090b0f',
+            driveMode ? stageAtmo.hemiIntensity : studioScale > 1.2 ? 0.95 : 0.42,
           ]}
         />
 
@@ -1006,11 +1158,11 @@ export default function App() {
         <spotLight
           ref={keySpotRef}
           target={keySpotTarget}
-          position={[-4.2, 6.8, 3.6]}
-          angle={0.62}
+          position={[-4.2 * studioScale, 6.8 * Math.min(studioScale, 2.0), 3.6 * studioScale]}
+          angle={studioScale > 1.2 ? 0.82 : 0.62}
           penumbra={0.85}
-          intensity={driveMode ? stageAtmo.keyLightIntensity : 58}
-          distance={24}
+          intensity={driveMode ? stageAtmo.keyLightIntensity : 58 * Math.pow(studioScale, 1.35)}
+          distance={24 * studioScale}
           decay={1.45}
           color={driveMode ? stageAtmo.keyLightColor : '#f7f9ff'}
           castShadow
@@ -1021,18 +1173,26 @@ export default function App() {
 
         {/* Secondary Rear Overhead Rim Key */}
         <spotLight
-          position={[0.6, 5.8, -4.6]}
-          angle={0.58}
+          position={[0.6 * studioScale, 5.8 * Math.min(studioScale, 2.0), -4.6 * studioScale]}
+          angle={studioScale > 1.2 ? 0.82 : 0.58}
           penumbra={0.9}
-          intensity={44}
-          distance={18}
+          intensity={44 * Math.pow(studioScale, 1.35)}
+          distance={18 * studioScale}
           decay={1.5}
           color="#e4ecff"
         />
 
         {/* Subtle Grazing Fill Lights */}
-        <directionalLight position={[4.5, 1.8, 4.2]} intensity={0.78} color="#eef3ff" />
-        <directionalLight position={[-4.2, 1.6, -2.5]} intensity={0.45} color="#dce6f8" />
+        <directionalLight
+          position={[4.5 * studioScale, 2.2 * studioScale, 4.2 * studioScale]}
+          intensity={studioScale > 1.2 ? 1.55 : 0.78}
+          color="#eef3ff"
+        />
+        <directionalLight
+          position={[-4.2 * studioScale, 2.0 * studioScale, -2.5 * studioScale]}
+          intensity={studioScale > 1.2 ? 1.15 : 0.45}
+          color="#dce6f8"
+        />
 
         {/* Downward-Aimed Floor Reflection Bounce Lights following vehicle */}
         <FollowFloorBounceLights vehicle={activeVehicle} driveStateRef={driveStateRef} />
@@ -1127,10 +1287,10 @@ export default function App() {
         {/* Modular Drive Stage Renderer (Proving Ground, GP Circuit, Snow Park, Evergreen Forest, ...) */}
         <DriveStageRenderer stage={activeStage} visible={driveMode} driveStateRef={driveStateRef} />
 
-        {/* Modular Vehicle Stage (Lazy-loads active vehicle & disposes GPU resources on switch) */}
+        {/* Modular Vehicle Stage (Lazy-loads active vehicle & slides smoothly on carousel switch) */}
         <VehicleStage
-          key={activeVehicle.id}
           vehicle={activeVehicle}
+          slideRequest={vehicleSlide}
           initialPaintColor={paintColor}
           fanAnimate={!pathTracerOn && capabilities.fanRotors !== false}
           driveMode={driveMode}
@@ -1192,7 +1352,7 @@ export default function App() {
         {/* @react-three/rapier Physics (Dynamic Vehicle Colliders + Interactive Stage Props) */}
         <Suspense fallback={null}>
           <PhysicsProps
-            key={`physics-${activeVehicle.id}-${driveMode ? activeStage.id : 'studio'}`}
+            key={`physics-${activeVehicle.id}`}
             active={!pathTracerOn}
             driveMode={driveMode}
             stageId={activeStage.id}
@@ -1331,15 +1491,19 @@ export default function App() {
         </div>
       )}
 
-      {/* Top-Left Studio Title, Vehicle Selector & Live Drive Stage Switcher */}
+      {/* Top-Left Clean Studio Title, Active Vehicle Subtitle & Live Drive Stage Switcher */}
       {!fullscreenMode && (
         <div className="hud-top-left">
           <div className="hud-title">CAR STUDIO</div>
-          <VehicleSelector
-            vehicles={VEHICLE_REGISTRY}
-            activeId={activeVehicle.id}
-            onSelect={handleSelectVehicle}
-          />
+          <div className="hud-subtitle">
+            {activeVehicle.name}
+            {VEHICLE_REGISTRY.length > 1 && (
+              <span className="hud-vehicle-counter">
+                {' · '}
+                {VEHICLE_REGISTRY.findIndex((v) => v.id === activeVehicle.id) + 1} / {VEHICLE_REGISTRY.length}
+              </span>
+            )}
+          </div>
           {driveMode && (
             <StageSelectorPills
               stages={STAGE_REGISTRY}
@@ -1348,6 +1512,15 @@ export default function App() {
             />
           )}
         </div>
+      )}
+
+      {/* Left & Right Edge Carousel Arrows (Studio Mode, auto-shown when 2+ vehicles registered) */}
+      {!fullscreenMode && !driveMode && (
+        <VehicleSelector
+          vehicles={VEHICLE_REGISTRY}
+          activeId={activeVehicle.id}
+          onCycle={handleCycleVehicle}
+        />
       )}
 
       {/* Bottom MPH Speedometer (Visible in Drive Mode) */}
@@ -1380,24 +1553,10 @@ export default function App() {
           <button
             className={`hud-btn drive-btn ${driveMode ? 'active' : ''}`}
             onClick={toggleDriveMode}
-            title="Drive Mode (Shortcut: D)"
+            title="Drive Mode — Choose Stage Floating Island (Shortcut: D)"
           >
             {driveMode ? 'Exit Drive' : 'Drive'}
           </button>
-
-          {STAGE_REGISTRY.length > 1 && (
-            <button
-              className={`hud-btn stage-btn ${stagePickerOpen ? 'active' : ''}`}
-              onClick={toggleStagePicker}
-              title={`Choose Drive Stage Arena (${activeStage.name}) — Shortcut: G`}
-            >
-              <span
-                className="stage-pill-dot"
-                style={{ backgroundColor: activeStage.accent || '#ff3828' }}
-              />
-              {activeStage.shortName || 'Stage'}
-            </button>
-          )}
 
           {canExplode && (
             <button
@@ -1475,14 +1634,20 @@ export default function App() {
         </div>
       )}
 
-      {/* Modular Drive Stage Picker Popover (Shortcut: G) */}
-      <StagePickerPopover
+      {/* 3D Floating Island Stage Carousel Popup (Opened by Drive button or G shortcut) */}
+      <StageCarouselModal
         open={stagePickerOpen}
         stages={STAGE_REGISTRY}
         activeId={activeStage.id}
         driveMode={driveMode}
-        onSelect={handleSelectStage}
-        onDriveWithStage={handleDriveWithStage}
+        onSelectAndDrive={(stageId) => {
+          if (driveMode) {
+            handleSelectStage(stageId);
+            setStagePickerOpen(false);
+          } else {
+            handleDriveWithStage(stageId);
+          }
+        }}
         onClose={() => setStagePickerOpen(false)}
       />
 

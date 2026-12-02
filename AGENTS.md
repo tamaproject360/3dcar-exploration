@@ -32,6 +32,10 @@ npm run preview    # Preview production build
 
 ```text
 3dcar-exploration-main/
+├── .agents/
+│   └── skills/
+│       ├── vehicle-builder/             # Workspace skill: universal workflow for creating new vehicles
+│       └── stage-builder/               # Workspace skill: universal workflow for creating AAA Drive Stages
 ├── AGENTS.md                            # AI agent instructions (this file)
 ├── README.md                            # Project overview & user guide
 ├── docs/
@@ -122,6 +126,8 @@ All vehicles **MUST** obey the coordinate system and interfaces defined in `src/
 
 ## 4. How to Add a New Vehicle
 
+> **Use Workspace Skill:** Activate [`.agents/skills/vehicle-builder/SKILL.md`](./.agents/skills/vehicle-builder/SKILL.md) whenever creating, porting, or registering a new vehicle. It enforces the **Reference Photo → Engineering Spec & ASCII Orthographic Blueprint** approval gate, CC0 PBR sourcing via **Firecrawl MCP (Poly Haven & ambientCG)**, full 7-library AAA integration (`Three-BVH-CSG`, `CSM`, `Drei`, `Three.quarks`, `Rapier`, `React Postprocessing`, `N8AO`), procedural & `.glb` templates, and verification gates.
+
 1. Create a folder `src/vehicles/<new-vehicle-id>/` containing:
    - `index.js` exporting the `VehicleDefinition` object with `loadBuilder: async () => (await import('./buildVehicle.js')).buildVehicle`.
    - `buildVehicle.js` (either procedural Three.js/CSG geometry **or** a GLTF/GLB loader adapter that maps meshes/wheels into the `VehicleAssembly` contract).
@@ -157,10 +163,14 @@ Every Drive Mode stage **MUST** obey the shared contract in `src/stages/contract
 | `loadComponent()` | Yes | Dynamic `() => import('./MyStage.jsx')` for Vite code-splitting via `DriveStageRenderer` |
 
 ### How to Add a New Drive Stage
+
+> **Use Workspace Skill:** Activate [`.agents/skills/stage-builder/SKILL.md`](./.agents/skills/stage-builder/SKILL.md) whenever creating or upgrading a Drive Stage. It enforces the **Reference Image → Biome Blueprint & ASCII Tile Layout** gate, CC0 PBR sourcing via **Firecrawl MCP (Poly Haven & ambientCG)** with world-space anti-tiling CSM shaders, full 7-library AAA integration, `#ifdef USE_INSTANCING` safety, and 1:1 `solidObstacles` setup.
+
 1. Create `src/stages/<new-stage-id>/index.js` (exporting `StageDefinition` with `boundary: { type: 'infinite', tileSize }` by default) and `src/stages/<new-stage-id>/<Name>Stage.jsx` (receive `driveStateRef`, follow vehicle with the ground plane, wrap props/mounds with `wrapAroundCenter()`, use `InstancedMesh` with `frustumCulled={false}` for repeated props, and dispose custom geometries in `useEffect` cleanup).
 2. Import and append the stage to `STAGE_REGISTRY` in `src/stages/registry.js`.
-3. `StagePickerPopover` (shortcut `G`), live `StageSelectorPills` in Drive Mode, `,` / `.` cycling, `DriveController`, `TireParticles`, and Drive Mode atmosphere automatically pick it up.
-4. Run `npm run build` to confirm a dedicated lazy chunk is emitted, and record the addition in `docs/CHANGELOG.md`.
+3. **MANDATORY — Add its 3D Floating Island Diorama** in `src/components/StageFloatingIslands.jsx` (and wire its `case '<stage-id>':` inside `StageFloatingIslandModel`) so the **Drive → 3D Floating Island Stage Carousel** (`StageCarouselModal`) previews the new stage consistently with its floating title and clickable diorama.
+4. `StageCarouselModal` (Drive button / `D` / `G`), live `StageSelectorPills` in Drive Mode, `,` / `.` cycling, `DriveController`, `TireParticles`, and Drive Mode atmosphere automatically pick it up.
+5. Run `npm run build` to confirm a dedicated lazy chunk is emitted, verify Drive → Floating Island → Drive Mode → Exit Drive works cleanly, and record the addition in `docs/CHANGELOG.md`.
 
 ---
 

@@ -18,8 +18,10 @@
 ## 📋 Table of Contents
 
 - [✨ Features](#-features)
-- [🧩 Modular Vehicle System](#-modular-vehicle-system)
+- [🧩 Modular Vehicle & Stage System](#-modular-vehicle--stage-system)
+- [🤖 AI Contributor Skills](#-ai-contributor-skills)
 - [🛠️ Tech Stack](#️-tech-stack)
+- [🖥️ System Requirements & Browser Specs](#️-system-requirements--browser-specs)
 - [📁 Project Structure](#-project-structure)
 - [🚀 Getting Started](#-getting-started)
 - [🎮 Controls & Interactions](#-controls--interactions)
@@ -55,7 +57,7 @@
 
 ---
 
-## 🧩 Modular Vehicle System
+## 🧩 Modular Vehicle & Stage System
 
 Adding a new vehicle requires **zero edits** to `App.jsx`, `DriveController`, `ExplodedViewController`, `ViewModeController`, `PhysicsProps`, or `QuarksThrusters`:
 
@@ -67,11 +69,24 @@ Adding a new vehicle requires **zero edits** to `App.jsx`, `DriveController`, `E
 
 ### Adding a New Drive Stage (`src/stages/`)
 
-1. Create `src/stages/<stage-id>/index.js` exporting a `StageDefinition` (metadata, `boundary: { type: 'infinite', tileSize }` by default — or `box` / `circle` when a dedicated track layout is requested, `atmosphere`, `surface` grip & tire particle tint, `getGroundHeight(x, z)`, and lazy `loadComponent()`).
-2. Implement the 3D scene in `src/stages/<stage-id>/<Name>Stage.jsx` using `wrapAroundCenter()` for seamless 360° infinite wrapping.
+1. Create `src/stages/<stage-id>/index.js` exporting a `StageDefinition` (metadata, `boundary: { type: 'infinite', tileSize }` by default — or `box` / `circle` when a dedicated track layout is requested, `atmosphere`, `surface` grip & tire particle tint, `solidObstacles`, `getGroundHeight(x, z)`, and lazy `loadComponent()`).
+2. Implement the 3D scene in `src/stages/<stage-id>/<Name>Stage.jsx` using `wrapAroundCenter()` for seamless 360° infinite wrapping and world-space CSM shaders.
 3. Register the stage in [`src/stages/registry.js`](./src/stages/registry.js) — it automatically appears in the **Stage Picker** (`G`), live Drive Mode pills, and `,` / `.` cycling shortcuts.
 
 For full schema details and AI agent guidelines, see [`AGENTS.md`](./AGENTS.md) and [`docs/CHANGELOG.md`](./docs/CHANGELOG.md).
+
+---
+
+## 🤖 AI Contributor Skills
+
+To make adding new vehicles and Drive Mode stages fast, consistent, and production-ready for all contributors, this repository ships with **two built-in workspace skills** under `.agents/skills/` (auto-discovered by Google Antigravity and compatible with standard `.agents/skills/` AI coding agents):
+
+| Skill | Path | Purpose |
+| :--- | :--- | :--- |
+| **`vehicle-builder`** | [`.agents/skills/vehicle-builder/SKILL.md`](./.agents/skills/vehicle-builder/SKILL.md) | End-to-end universal workflow for creating any vehicle archetype (Hypercar, GT Coupe, SUV, Rally, F1, Truck): asks upfront for **`.glb`/`.gltf` 3D models AND/OR Reference Photos** (fast-track GLB adapter so you don't rebuild from scratch, Hybrid, or Procedural `Three-BVH-CSG` + `CSM` via Engineering Spec & ASCII Orthographic Blueprint), sources CC0 PBR textures via **Firecrawl MCP (Poly Haven & ambientCG)**, integrates all 7 AAA libraries, and enforces wheel rigging & GPU disposal safety. |
+| **`stage-builder`** | [`.agents/skills/stage-builder/SKILL.md`](./.agents/skills/stage-builder/SKILL.md) | End-to-end universal workflow for creating AAA infinite 360° open-world biomes (or dedicated tracks): asks upfront for **full-stage/prop `.glb`/`.gltf` assets AND/OR Reference Photos** (Full-Stage GLB Adapter, Hybrid Instanced GLB Props in infinite 360°, or Procedural + ASCII Top-Down Tile Layout), sources CC0 PBR textures via **Firecrawl MCP (Poly Haven & ambientCG)** with world-space anti-tiling CSM shaders, integrates all 7 AAA libraries, and enforces `#ifdef USE_INSTANCING` safety & 1:1 `solidObstacles` collisions. |
+
+> **Tip for Contributors:** Simply prompt your AI agent with *"Use the `vehicle-builder` skill to add an off-road 4x4 SUV"* or *"Use the `stage-builder` skill to create an infinite Desert Dunes stage"* — the skill will automatically load all contracts, starter templates, and quality gates.
 
 ---
 
@@ -92,11 +107,50 @@ For full schema details and AI agent guidelines, see [`AGENTS.md`](./AGENTS.md) 
 
 ---
 
+## 🖥️ System Requirements & Browser Specs
+
+Because **CAR STUDIO** renders real-time **WebGL2** PBR scenes with custom GLSL shaders (`three-custom-shader-material`), planar studio floor reflections (`MeshReflectorMaterial`), half-res `N8AO` ambient occlusion, `Bloom`, WASM rigid-body physics (`@react-three/rapier`), and GPU particle batches (`three.quarks`), smooth 60 FPS performance depends primarily on the **client PC's GPU and browser hardware acceleration**.
+
+### 1. Client PC / Workstation Hardware
+
+| Component | Minimum (Playable 30–45 FPS @ 1080p) | Recommended (Smooth 60 FPS @ 1080p–1440p) |
+| :--- | :--- | :--- |
+| **CPU** | 4-core modern CPU (Intel Core i5-8th Gen / AMD Ryzen 5 3500U / Apple M1) | 6+ core CPU (Intel Core i5/i7-12th Gen+ / AMD Ryzen 5/7 5600+ / Apple M2 Pro+) |
+| **GPU** | Modern Integrated GPU with **WebGL2** (Intel Iris Xe / AMD Radeon Vega 8 / Apple M1) — **2 GB+ VRAM** | Dedicated GPU (NVIDIA GTX 1660 / RTX 3050+ / AMD RX 6600+ / Apple M2/M3 Pro/Max) — **4–8 GB+ VRAM** |
+| **RAM** | 8 GB System RAM | 16 GB+ System RAM (especially for Vite dev HMR + CSG initialization) |
+| **Display** | 1280×720 or 1920×1080 (DPR clamped to `1.5` in `Canvas`) | 1920×1080 or 2560×1440 @ 60 Hz+ |
+| **OS** | Windows 10/11, macOS 13+, or Linux with up-to-date Vulkan/OpenGL/Metal GPU drivers | Windows 11 / macOS 14+ / Linux with latest vendor GPU drivers |
+
+### 2. Supported Browsers & Mandatory Settings
+
+| Browser | Minimum Version | Notes |
+| :--- | :---: | :--- |
+| **Google Chrome** *(Recommended)* | `115+` | Best WebGL2 + WASM + AudioContext performance (ANGLE D3D11/Metal backend) |
+| **Microsoft Edge** | `115+` | Chromium-based; identical WebGL2 performance to Chrome |
+| **Mozilla Firefox** | `115+` | Full WebGL2 & WASM support |
+| **Safari (macOS)** | `17+` | Full WebGL2 & Metal acceleration on Apple Silicon |
+
+> **⚠️ Important Performance Check (If the app feels heavy / laggy):**
+> 1. **Enable Browser Hardware Acceleration:** In Chrome/Edge go to `chrome://settings/system` → enable **"Use graphics acceleration when available"** and restart the browser. Without it, the browser falls back to CPU software rendering (*SwiftShader*), which drops FPS to `< 5 FPS`.
+> 2. **Force Dedicated GPU on Dual-GPU Laptops:** In Windows *Settings → System → Display → Graphics*, assign your browser (`chrome.exe` / `msedge.exe`) to **High Performance (dGPU)** rather than Power Saving iGPU, and keep laptops plugged into AC power.
+> 3. **Browser Window Resolution:** On 4K displays (`3840×2160`), shrinking the window to ~1080p significantly cuts `N8AO` & `Bloom` pixel fill-rate cost.
+
+### 3. Dev Server & Production Hosting Specs
+
+- **Local Development (`npm run dev`):** Node.js `>= 18.x` (recommended `20+ LTS`), npm `>= 9.x`, ~512 MB–1 GB free RAM for Vite HMR & bundling.
+- **Production Hosting (`npm run build` → `dist/`):** All 3D rendering, shaders, physics, and audio execute **100% client-side in the user's browser**. The server **does NOT need a GPU** — any standard static CDN/web server (Vercel, Netlify, Cloudflare Pages, GitHub Pages, or Nginx on a `1 vCPU / 512 MB RAM` VPS) can serve `dist/` effortlessly with gzip/brotli compression enabled.
+
+---
+
 ## 📁 Project Structure
 
 ```text
 3dcar-exploration-main/
-├── AGENTS.md                            # AI agent instructions & modular vehicle contract
+├── .agents/
+│   └── skills/
+│       ├── vehicle-builder/             # Universal AI skill + templates for adding new vehicles
+│       └── stage-builder/               # Universal AI skill + templates for adding new Drive Stages
+├── AGENTS.md                            # AI agent instructions & modular vehicle/stage contracts
 ├── docs/
 │   └── CHANGELOG.md                     # Running log of architectural & feature changes
 ├── public/
@@ -126,6 +180,7 @@ For full schema details and AI agent guidelines, see [`AGENTS.md`](./AGENTS.md) 
 │   ├── components/
 │   │   ├── VehicleSelector.jsx          # Auto-rendered HUD vehicle switcher (2+ vehicles)
 │   │   ├── StageSelector.jsx            # StageSelectorPills (Drive HUD) & StagePickerPopover (G)
+│   │   ├── StageWeatherQuarks.jsx       # GPU-batched three.quarks weather (snow, forest fireflies, dust)
 │   │   ├── DriveStageRenderer.jsx       # React.lazy code-split renderer for the active Drive Stage
 │   │   ├── CsgPedestal.jsx              # CSG-sculpted studio display pedestal
 │   │   ├── DriveController.jsx          # Vehicle- & stage-agnostic suspension, steering & chase camera
@@ -138,6 +193,7 @@ For full schema details and AI agent guidelines, see [`AGENTS.md`](./AGENTS.md) 
 │   │   ├── TireParticles.jsx            # Stage-aware tire mist / snow spray / dust emitter
 │   │   └── ViewModeController.jsx       # Showcase / Wireframe / X-Ray material switcher
 │   ├── materials/
+│   │   ├── stageShaders.js              # World-space CSM GLSL terrain, snow, ice, forest, foliage & Aurora sky shaders
 │   │   └── carShaders.js                # CSM automotive paint, carbon & glass shaders
 │   ├── App.jsx                          # Main R3F Canvas, VehicleStage, camera rig & HUD layout
 │   ├── index.css                        # Glassmorphic HUD, VehicleSelector & Color Wheel styles
