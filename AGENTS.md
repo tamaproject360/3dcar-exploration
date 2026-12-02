@@ -24,7 +24,22 @@ npm install        # Install dependencies
 npm run dev        # Start Vite dev server
 npm run build      # Production build (required verification step after edits)
 npm run preview    # Preview production build
+
+# Blender Python (bpy 5.3.0 — requires Python 3.13) for optional .glb modeling
+.venv\Scripts\python.exe scripts/build_mini_car_bpy.py   # Windows project .venv
+.venv/bin/python scripts/build_mini_car_bpy.py           # macOS/Linux project .venv
+py -3.13 scripts/build_mini_car_bpy.py                   # Windows global Python 3.13
+python3.13 scripts/build_mini_car_bpy.py                 # macOS/Linux global Python 3.13
 ```
+
+### Blender Python (`bpy`) Interpreter Resolution
+
+Whenever a task requires creating, sculpting, modifying, or exporting 3D `.glb`/`.gltf` models with **Blender Python (`bpy`)**, target a **Python 3.13** interpreter directly (`bpy==5.3.0` on PyPI requires `Python 3.13.*`) rather than defaulting to `python` (which may point to another version without `bpy`):
+
+1. **Project virtual environment (preferred if present):** `.venv\Scripts\python.exe` (Windows) or `.venv/bin/python` (macOS/Linux)
+2. **System / global Python 3.13:** `py -3.13` (Windows) or `python3.13` (macOS/Linux)
+3. **If `bpy` is not yet installed on the machine:** create a Python 3.13 `.venv` and install from PyPI (`uv venv --python 3.13 .venv && uv pip install --python .venv bpy`, or `python3.13 -m venv .venv` + `pip install bpy`).
+4. **Reference Script:** [`scripts/build_mini_car_bpy.py`](./scripts/build_mini_car_bpy.py) (exports `public/models/vehicles/mini-car/mini_car.glb` with Draco & MeshOptimizer bridges).
 
 ---
 
@@ -79,7 +94,6 @@ npm run preview    # Preview production build
 │   ├── index.css                        # Glassmorphic HUD, vehicle selector & color wheel styles
 │   └── main.jsx                         # React 19 entry point
 ├── index.html                           # Vite/React entry HTML (DO NOT DELETE)
-├── hypercar-standalone.html             # Legacy single-file CDN prototype (unreferenced by React app)
 └── vite.config.js                       # Vite + React + Rapier config
 ```
 
@@ -131,6 +145,7 @@ All vehicles **MUST** obey the coordinate system and interfaces defined in `src/
 1. Create a folder `src/vehicles/<new-vehicle-id>/` containing:
    - `index.js` exporting the `VehicleDefinition` object with `loadBuilder: async () => (await import('./buildVehicle.js')).buildVehicle`.
    - `buildVehicle.js` (either procedural Three.js/CSG geometry **or** a GLTF/GLB loader adapter that maps meshes/wheels into the `VehicleAssembly` contract).
+   - *(Optional `bpy` `.glb` authoring)*: If sculpting a `.glb` in Blender Python, write a script under `scripts/` and execute it with the project `.venv` (`.venv\Scripts\python.exe` on Windows, `.venv/bin/python` on macOS/Linux) or system Python 3.13 (`py -3.13` / `python3.13`), outputting to `public/models/vehicles/<new-vehicle-id>/`.
 2. Register the vehicle in `src/vehicles/registry.js` by importing and adding it to `VEHICLE_REGISTRY`.
 3. Once `VEHICLE_REGISTRY.length > 1`, `VehicleSelector` automatically renders in the top-left HUD and `[` / `]` keyboard shortcuts activate.
 4. Run `npm run build` to verify bundling and lazy chunk splitting.
@@ -179,4 +194,4 @@ Every Drive Mode stage **MUST** obey the shared contract in `src/stages/contract
 - **GPU Disposal Safety (`src/vehicles/contract.js`):** When `ViewModeController` switches to Wireframe or X-Ray, it swaps `obj.material` with shared controller-owned materials and stores the vehicle's real material in `obj.userData.__origMaterial`. `disposeVehicleAssembly()` **must never** dispose `ViewModeController`-owned shared materials — only vehicle-owned materials (`__origMaterial` if present, otherwise `obj.material` for non-wire-overlay meshes).
 - **ViewMode Synchronization:** `VehicleStage` loads builders asynchronously; `App.jsx` increments `assemblyVersion` when `onReady` fires, and `ViewModeController` depends on `assemblyVersion` so newly mounted vehicles immediately receive the active view mode and hide internal groups in Showcase mode.
 - **No Hardcoded Vehicle Assumptions in Core Controllers:** Keep `App.jsx`, `DriveController.jsx`, `ExplodedViewController.jsx`, `ViewModeController.jsx`, `QuarksThrusters.jsx`, and `PhysicsProps.jsx` strictly driven by `activeVehicle` config and `carAssemblyRef.current`.
-- **Keep `index.html` intact:** `index.html` is the Vite/React entry point. Do not confuse it with `hypercar-standalone.html`.
+- **Keep `index.html` intact:** `index.html` is the Vite/React entry point.

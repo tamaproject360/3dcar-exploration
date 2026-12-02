@@ -10,6 +10,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Optional Blender Python (`bpy 5.3.0`) Workflow Documentation & `.venv` Gitignore (`AGENTS.md`, `README.md`, `.gitignore`):**
+  - Added `.venv/` to [`.gitignore`](../.gitignore) for contributors who generate `.glb` assets locally with Python `3.13` + `bpy`.
+  - Documented portable, cross-platform `bpy` (Python `3.13`) interpreter resolution (`.venv\Scripts\python.exe` / `.venv/bin/python` and `py -3.13` / `python3.13`) in [`AGENTS.md`](../AGENTS.md).
+  - Added optional Blender Python (`bpy`) `.glb` modeling guidance and setup commands to [`README.md`](../README.md).
+
+### Removed
+- **Legacy Prototype (`hypercar-standalone.html`):**
+  - Deleted unused `hypercar-standalone.html` and removed its legacy references from [`README.md`](../README.md) and [`AGENTS.md`](../AGENTS.md).
 - **Mini Car (`scripts/build_mini_car_bpy.py`, `src/vehicles/mini-car/`, `public/models/vehicles/mini-car/mini_car.glb`):**
   - Modeled the complete exterior and internal EV architecture in **Blender Python (`bpy 5.3.0`)** using pure-quad topology, **Catmull-Clark Subdivision Surfaces (`SUBSURF` level 2)** with supporting control loops (zero N-gon star pinching), **Shrinkwrap** flush glazing & door panel shut-line seams, exact boolean recessed wheel arches (`R = 0.316 m`), angled-top trapezoidal headlight & rear corner lamp pockets, rounded-end stadium lower door recess, pear-shaped lower-hip-to-beltline tumblehome, dropped B-pillar & rear-quarter U-cutout, painted silver outer front/rear bumper cheeks framing the black lower bumpers, hollow stacked LED headlight rings, smooth curved windshield-to-roof header, crisp rear C-pillars with integrated flush roof spoiler, beveled blade mirrors, clean badge-free front fascia, and deep-dish polished-lip 12-spoke 8-lug wheels (`public/models/vehicles/mini-car/mini_car.glb`).
   - [`src/vehicles/mini-car/index.js`](../src/vehicles/mini-car/index.js): `2.974 m × 1.505 m × 1.580 m` (`2.010 m` wheelbase, `R = 0.300 m` wheels) Micro-EV specification, **Pristine Silver (`#c8ccd0`)** default metallic body paint with two-tone gloss black greenhouse (`0x080a0d`), 7 paint presets, nimble urban EV Drive Mode physics & dual-box Rapier colliders, 6 vehicle-framed camera presets, 8-part Exploded View offsets & callouts, and lazy Vite code-splitting (`loadBuilder()`).

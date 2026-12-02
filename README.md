@@ -67,6 +67,8 @@ Adding a new vehicle requires **zero edits** to `App.jsx`, `DriveController`, `E
 2. Follow the shared coordinate convention (`1 unit = 1 m`, `+Z = Front`, `-Z = Rear`, `+Y = Up`, tire bottoms resting on `Y = 0`).
 3. Register the module in [`src/vehicles/registry.js`](./src/vehicles/registry.js). Once 2+ vehicles are registered, the **Vehicle Selector** pills automatically appear in the top-left HUD and `[` / `]` shortcuts become active.
 
+> **Optional — 3D Modeling with Blender Python (`bpy`):** Besides pure Three.js/CSG code or external `.glb` downloads, you can optionally generate clean subdivision/boolean `.glb` models in Python using [`bpy`](https://pypi.org/project/bpy/) (`5.3.0` on Python `3.13`) to make complex automotive body sculpting easier—see [`scripts/build_mini_car_bpy.py`](./scripts/build_mini_car_bpy.py) as an example.
+
 ### Adding a New Drive Stage (`src/stages/`)
 
 1. Create `src/stages/<stage-id>/index.js` exporting a `StageDefinition` (metadata, `boundary: { type: 'infinite', tileSize }` by default — or `box` / `circle` when a dedicated track layout is requested, `atmosphere`, `surface` grip & tire particle tint, `solidObstacles`, `getGroundHeight(x, z)`, and lazy `loadComponent()`).
@@ -198,7 +200,6 @@ Because **CAR STUDIO** renders real-time **WebGL2** PBR scenes with custom GLSL 
 │   ├── App.jsx                          # Main R3F Canvas, VehicleStage, camera rig & HUD layout
 │   ├── index.css                        # Glassmorphic HUD, VehicleSelector & Color Wheel styles
 │   └── main.jsx                         # React 19 entry point
-├── hypercar-standalone.html             # Legacy single-file CDN prototype (unreferenced by React app)
 ├── index.html                           # Vite HTML entry
 ├── package.json                         # Dependencies & npm scripts
 ├── vite.config.js                       # Vite & Rapier WASM configuration
@@ -243,6 +244,21 @@ npm run build
 
 # Preview the production build locally
 npm run preview
+```
+
+### Optional: 3D Asset Generation with Blender Python (`bpy`)
+
+If you want to sculpt or regenerate `.glb` vehicle models procedurally with Blender's subdivision, shrinkwrap, and boolean tools (optional—not required to run the React web app):
+
+- **Requirement:** Python `3.13` (`bpy==5.3.0` on PyPI requires `==3.13.*`)
+- **Install:** `pip install bpy` (or `uv pip install bpy`) in a Python `3.13` environment
+- **Run example:**
+
+```bash
+# Using the project .venv or global Python 3.13
+.venv\Scripts\python.exe scripts/build_mini_car_bpy.py
+# or
+py -3.13 scripts/build_mini_car_bpy.py
 ```
 
 ---
