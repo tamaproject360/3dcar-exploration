@@ -6,35 +6,12 @@ import {
   createCsmTitaniumNozzleMaterial,
   createCsmCanopyGlassMaterial,
   createCsmMatteCompositeMaterial,
-} from './materials/carShaders.js';
+} from '../../materials/carShaders.js';
 import { buildInternalAssemblies } from './buildInternals.js';
+import { createRadialGlowTexture, disposeVehicleAssembly } from '../contract.js';
+import { ELECTRIC_HYPERCAR_SPEC as SPEC } from './index.js';
 
-export const SPEC = {
-  length: 4.57,
-  width: 2.04,
-  height: 1.22,
-  wheelbase: 2.72,
-  frontAxleZ: 1.35,
-  rearAxleZ: -1.37,
-  frontWheelR: 0.355,
-  rearWheelR: 0.368,
-  frontTireW: 0.30,
-  rearTireW: 0.39,
-  frontTrackX: 0.84,
-  rearTrackX: 0.82,
-  frontArchR: 0.382,
-  rearArchR: 0.396,
-  colors: {
-    bodySilver: 0xc8ccd0,
-    bodyHighlight: 0xe6e9ec,
-    matteTrim: 0x14161a,
-    obsidianGlass: 0x050608,
-    titaniumBronze: 0x8f7b62,
-    coolWhiteLed: 0xf4f7ff,
-    laserRedLed: 0xff1e16,
-    signalAmberLed: 0xe87a1e,
-  },
-};
+export { createRadialGlowTexture, SPEC };
 
 const lerp = (a, b, t) => a + (b - a) * t;
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
@@ -352,24 +329,6 @@ function buildGridMesh(grid, material, flipWinding = false) {
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   return mesh;
-}
-
-export function createRadialGlowTexture() {
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  const grad = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-  grad.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
-  grad.addColorStop(0.28, 'rgba(255, 180, 120, 0.85)');
-  grad.addColorStop(0.62, 'rgba(255, 65, 25, 0.25)');
-  grad.addColorStop(1.0, 'rgba(255, 20, 0, 0.0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, size, size);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
 }
 
 // ============================================================================
@@ -1158,7 +1117,8 @@ export function buildHypercar() {
     });
   }
 
-  return {
+  const assembly = {
+    id: 'electric-hypercar',
     group: car,
     chassisGroup,
     parts: {
@@ -1177,9 +1137,13 @@ export function buildHypercar() {
     fanRotors,
     tailLedMat: matLedRed,
     matBodySilver,
+    paintMaterials: [matBodySilver],
     csgStats: {
       hullVertices: finalHullGeom.attributes.position.count,
       skirtVertices: finalSkirtGeom.attributes.position.count,
     },
   };
+
+  assembly.dispose = () => disposeVehicleAssembly(assembly);
+  return assembly;
 }

@@ -57,7 +57,14 @@ function hexToHsv(hex) {
   return { h, s, v: max };
 }
 
-export default function PaintWheelPopover({ open, colorHex, onChange, onClose }) {
+export default function PaintWheelPopover({
+  open,
+  colorHex,
+  defaultColor = '#c8ccd0',
+  presets = PRESET_PAINTS,
+  onChange,
+  onClose,
+}) {
   const canvasRef = useRef(null);
   const draggingRef = useRef(false);
   const [hsv, setHsv] = useState(() => hexToHsv(colorHex));
@@ -208,8 +215,8 @@ export default function PaintWheelPopover({ open, colorHex, onChange, onClose })
         <span className="paint-hex-code">{colorHex.toUpperCase()}</span>
         <button
           className="paint-reset-btn"
-          onClick={() => onChange('#c8ccd0')}
-          title="Reset to original metallic silver"
+          onClick={() => onChange(defaultColor)}
+          title="Reset to vehicle default paint"
         >
           Reset
         </button>
@@ -217,7 +224,7 @@ export default function PaintWheelPopover({ open, colorHex, onChange, onClose })
 
       {/* Quick Motorsport Paint Presets */}
       <div className="paint-presets">
-        {PRESET_PAINTS.map((p) => (
+        {(presets && presets.length > 0 ? presets : PRESET_PAINTS).map((p) => (
           <button
             key={p.hex}
             className={`paint-swatch-btn ${colorHex.toLowerCase() === p.hex ? 'active' : ''}`}

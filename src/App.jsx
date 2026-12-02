@@ -7,63 +7,39 @@ import {
   MeshReflectorMaterial,
   OrbitControls,
 } from '@react-three/drei';
-import { buildHypercar, SPEC } from './buildHypercar.js';
-import { updateCsmBodyPaintColor } from './materials/carShaders.js';
+import {
+  VEHICLE_REGISTRY,
+  DEFAULT_VEHICLE_ID,
+  getVehicleById,
+} from './vehicles/registry.js';
+import {
+  applyVehiclePaintColor,
+  disposeVehicleAssembly,
+  resolveVehicleLegends,
+} from './vehicles/contract.js';
+import {
+  STAGE_REGISTRY,
+  DEFAULT_STAGE_ID,
+  getStageById,
+} from './stages/registry.js';
+import { resolveStageAtmosphere } from './stages/contract.js';
 import { soundEngine } from './audio/soundEngine.js';
 import QuarksThrusters from './components/QuarksThrusters.jsx';
 import TireParticles from './components/TireParticles.jsx';
-import ProvingGround from './components/ProvingGround.jsx';
+import DriveStageRenderer from './components/DriveStageRenderer.jsx';
 import DriveController from './components/DriveController.jsx';
-import ExplodedViewController, { EXPLODED_CALLOUTS } from './components/ExplodedViewController.jsx';
+import ExplodedViewController from './components/ExplodedViewController.jsx';
 import ViewModeController from './components/ViewModeController.jsx';
 import PaintWheelPopover from './components/PaintWheelPopover.jsx';
 import PhysicsProps from './components/PhysicsProps.jsx';
 import PostEffects from './components/PostEffects.jsx';
 import PathTracerEngine from './components/PathTracerEngine.jsx';
+import VehicleSelector from './components/VehicleSelector.jsx';
+import { StageSelectorPills, StagePickerPopover } from './components/StageSelector.jsx';
 
-// Camera presets closely framing the 7 studio reference angles
-const CAMERA_PRESETS = {
-  'Hero 3/4':  { pos: [-4.15, 2.25, 3.95], target: [0, 0.46, -0.04] },
-  'Front 3/4': { pos: [3.45, 0.96, 3.85],  target: [0, 0.46, 0.12] },
-  'Side':      { pos: [-5.85, 0.88, -0.02], target: [0, 0.48, -0.04] },
-  'Rear':      { pos: [0.0, 0.74, -5.45],  target: [0, 0.46, -0.15] },
-  'Rear 3/4':  { pos: [3.45, 1.50, -3.75], target: [0, 0.48, -0.15] },
-  'Top':       { pos: [0.01, 6.85, 0.25],  target: [0, 0.42, -0.04] },
-};
-
-const EXPLODED_CAMERA_PRESET = {
-  pos: [-6.55, 3.35, 6.25],
-  target: [-0.25, 1.28, -0.15],
-};
-
-const VIEW_LEGENDS = {
-  showcase: {
-    title: 'Showcase Legend',
-    items: [
-      { color: '#c8ccd0', label: 'Metallic Body Paint' },
-      { color: '#14161a', label: 'Obsidian Canopy & Skirts' },
-      { color: '#8f7b62', label: 'Titanium Thruster Nozzles' },
-      { color: '#ff221a', label: 'Rear LED Bar & Markers' },
-    ],
-  },
-  wireframe: {
-    title: 'Wireframe Legend',
-    items: [
-      { color: '#45b8ff', glow: '#45b8ff', label: 'Exterior Body, Cab & Wheels' },
-      { color: '#256fe8', glow: '#256fe8', label: 'Internal Frame, Engine & Axles' },
-    ],
-  },
-  xray: {
-    title: 'X-Ray Legend',
-    items: [
-      { color: '#ff7a1a', glow: '#ff6a00', label: 'Engine, HV Cables & Suspension' },
-      { color: '#3b82f6', glow: '#2563eb', label: 'Frame, Battery Pack & Axles' },
-      { color: '#7cc4ff', translucent: true, label: 'See-Through Body, Cab & Wheels' },
-    ],
-  },
-};
-
-function createInitialDriveState() {
+function createInitialDriveState(spec = {}) {
+  const frontR = spec.frontWheelR ?? 0.355;
+  const rearR = spec.rearWheelR ?? 0.368;
   return {
     x: 0,
     z: 0,
@@ -78,44 +54,102 @@ function createInitialDriveState() {
     pitchVel: 0,
     roll: 0,
     rollVel: 0,
-    wheelY: [SPEC.frontWheelR, SPEC.frontWheelR, SPEC.rearWheelR, SPEC.rearWheelR],
+    wheelY: [frontR, frontR, rearR, rearR],
     wheelBounceVel: [0, 0, 0, 0],
   };
 }
 
-function HypercarAssembly({ fanAnimate, driveMode, carAssemblyRef, onReady }) {
-  const assembly = useMemo(() => buildHypercar(), []);
+function VehicleStage({ vehicle, initialPaintColor, fanAnimate, driveMode, carAssemblyRef, onReady }) {
+  const [assembly, setAssembly] = useState(null);
+  const paintOnMountRef = useRef(initialPaintColor);
+  paintOnMountRef.current = initialPaintColor;
 
   useEffect(() => {
-    carAssemblyRef.current = assembly;
-    onReady?.(assembly.csgStats);
-  }, [assembly, carAssemblyRef, onReady]);
+    let cancelled = false;
+    let builtAssembly = null;
+
+    const mountVehicle = async () => {
+      const builder =
+        typeof vehicle.build === 'function'
+          ? vehicle.build
+          : await vehicle.loadBuilder();
+
+      if (cancelled) return;
+
+      builtAssembly = await builder();
+      if (cancelled) {
+        if (builtAssembly?.dispose) builtAssembly.dispose();
+        else disposeVehicleAssembly(builtAssembly);
+        return;
+      }
+
+      if (paintOnMountRef.current) {
+        applyVehiclePaintColor(builtAssembly, paintOnMountRef.current);
+      }
+
+      carAssemblyRef.current = builtAssembly;
+      setAssembly(builtAssembly);
+      onReady?.(builtAssembly);
+    };
+
+    mountVehicle();
+
+    return () => {
+      cancelled = true;
+      if (builtAssembly) {
+        if (carAssemblyRef.current === builtAssembly) {
+          carAssemblyRef.current = null;
+        }
+        if (builtAssembly.dispose) builtAssembly.dispose();
+        else disposeVehicleAssembly(builtAssembly);
+      }
+      setAssembly(null);
+    };
+  }, [vehicle, carAssemblyRef, onReady]);
 
   // Idle fan rotation in Studio Mode (DriveController handles RPM-linked fan spin in Drive Mode)
   useFrame((_, delta) => {
-    if (!fanAnimate || driveMode) return;
+    if (!fanAnimate || driveMode || !assembly?.fanRotors?.length) return;
     const dt = Math.min(delta, 0.05);
     for (let i = 0; i < assembly.fanRotors.length; i++) {
       assembly.fanRotors[i].rotation.z += dt * (i % 2 === 0 ? 2.4 : -2.4);
     }
   });
 
+  if (!assembly?.group) return null;
   return <primitive object={assembly.group} />;
 }
 
-function FollowFloorBounceLights({ driveStateRef }) {
+function FollowFloorBounceLights({ vehicle, driveStateRef }) {
+  const rearCfg = vehicle?.lights?.rearBounce || {
+    offsetZ: -2.42,
+    targetOffsetZ: -2.95,
+    y: 0.34,
+    color: '#ff1a12',
+    intensity: 16,
+    distance: 5.5,
+  };
+  const frontCfg = vehicle?.lights?.frontBounce || {
+    offsetZ: 2.45,
+    targetOffsetZ: 2.85,
+    y: 0.32,
+    color: '#f2f6ff',
+    intensity: 7.5,
+    distance: 4.5,
+  };
+
   const rearLightRef = useRef();
   const frontLightRef = useRef();
   const rearTarget = useMemo(() => {
     const o = new THREE.Object3D();
-    o.position.set(0, 0, -2.95);
+    o.position.set(0, 0, rearCfg.targetOffsetZ);
     return o;
-  }, []);
+  }, [rearCfg.targetOffsetZ]);
   const frontTarget = useMemo(() => {
     const o = new THREE.Object3D();
-    o.position.set(0, 0, 2.85);
+    o.position.set(0, 0, frontCfg.targetOffsetZ);
     return o;
-  }, []);
+  }, [frontCfg.targetOffsetZ]);
 
   useFrame(() => {
     const s = driveStateRef.current;
@@ -124,11 +158,27 @@ function FollowFloorBounceLights({ driveStateRef }) {
     const cosH = Math.cos(s.heading);
     const baseY = s.heaveY;
 
-    rearLightRef.current.position.set(s.x - sinH * 2.42, 0.34 + baseY, s.z - cosH * 2.42);
-    rearTarget.position.set(s.x - sinH * 2.95, baseY * 0.2, s.z - cosH * 2.95);
+    rearLightRef.current.position.set(
+      s.x + sinH * rearCfg.offsetZ,
+      rearCfg.y + baseY,
+      s.z + cosH * rearCfg.offsetZ
+    );
+    rearTarget.position.set(
+      s.x + sinH * rearCfg.targetOffsetZ,
+      baseY * 0.2,
+      s.z + cosH * rearCfg.targetOffsetZ
+    );
 
-    frontLightRef.current.position.set(s.x + sinH * 2.45, 0.32 + baseY, s.z + cosH * 2.45);
-    frontTarget.position.set(s.x + sinH * 2.85, baseY * 0.2, s.z + cosH * 2.85);
+    frontLightRef.current.position.set(
+      s.x + sinH * frontCfg.offsetZ,
+      frontCfg.y + baseY,
+      s.z + cosH * frontCfg.offsetZ
+    );
+    frontTarget.position.set(
+      s.x + sinH * frontCfg.targetOffsetZ,
+      baseY * 0.2,
+      s.z + cosH * frontCfg.targetOffsetZ
+    );
   });
 
   return (
@@ -137,35 +187,41 @@ function FollowFloorBounceLights({ driveStateRef }) {
       <primitive object={frontTarget} />
       <spotLight
         ref={rearLightRef}
-        position={[0, 0.34, -2.42]}
+        position={[0, rearCfg.y, rearCfg.offsetZ]}
         target={rearTarget}
         angle={0.95}
         penumbra={1}
-        intensity={16}
-        distance={5.5}
+        intensity={rearCfg.intensity}
+        distance={rearCfg.distance}
         decay={1.6}
-        color="#ff1a12"
+        color={rearCfg.color}
       />
       <spotLight
         ref={frontLightRef}
-        position={[0, 0.32, 2.45]}
+        position={[0, frontCfg.y, frontCfg.offsetZ]}
         target={frontTarget}
         angle={0.9}
         penumbra={1}
-        intensity={7.5}
-        distance={4.5}
+        intensity={frontCfg.intensity}
+        distance={frontCfg.distance}
         decay={1.7}
-        color="#f2f6ff"
+        color={frontCfg.color}
       />
     </>
   );
 }
 
-function StudioCameraRig({ controlsRef, presetRequest, userAutoRotate, enabled }) {
+function StudioCameraRig({ controlsRef, cameraConfig, presetRequest, userAutoRotate, enabled }) {
   const { camera } = useThree();
   const lerpState = useRef(null);
   const idleTimer = useRef(null);
   const [effectiveAutoRotate, setEffectiveAutoRotate] = useState(userAutoRotate);
+
+  const presets = cameraConfig?.presets || {};
+  const explodedPreset = cameraConfig?.explodedPreset;
+  const orbitTarget = cameraConfig?.orbitTarget || [0, 0.48, -0.04];
+  const minDistance = cameraConfig?.minDistance ?? 2.5;
+  const maxDistance = cameraConfig?.maxDistance ?? 15.0;
 
   useEffect(() => {
     setEffectiveAutoRotate(userAutoRotate && enabled);
@@ -203,8 +259,8 @@ function StudioCameraRig({ controlsRef, presetRequest, userAutoRotate, enabled }
     if (!presetRequest || !enabled) return;
     const preset =
       presetRequest.key === '__exploded__'
-        ? EXPLODED_CAMERA_PRESET
-        : CAMERA_PRESETS[presetRequest.key];
+        ? explodedPreset
+        : presets[presetRequest.key];
     if (!preset || !controlsRef.current) return;
     setEffectiveAutoRotate(false);
     clearTimeout(idleTimer.current);
@@ -215,7 +271,7 @@ function StudioCameraRig({ controlsRef, presetRequest, userAutoRotate, enabled }
       endTarget: new THREE.Vector3(...preset.target),
       progress: 0,
     };
-  }, [presetRequest, camera, controlsRef, enabled]);
+  }, [presetRequest, camera, controlsRef, enabled, presets, explodedPreset]);
 
   useFrame((_, delta) => {
     if (!enabled || !lerpState.current || !controlsRef.current) return;
@@ -238,12 +294,12 @@ function StudioCameraRig({ controlsRef, presetRequest, userAutoRotate, enabled }
     <OrbitControls
       ref={controlsRef}
       makeDefault
-      target={[0, 0.48, -0.04]}
+      target={orbitTarget}
       enableDamping
       dampingFactor={0.055}
       enablePan={false}
-      minDistance={2.5}
-      maxDistance={15.0}
+      minDistance={minDistance}
+      maxDistance={maxDistance}
       minPolarAngle={0.08}
       maxPolarAngle={Math.PI * 0.488}
       autoRotate={effectiveAutoRotate}
@@ -253,6 +309,31 @@ function StudioCameraRig({ controlsRef, presetRequest, userAutoRotate, enabled }
 }
 
 export default function App() {
+  const [selectedVehicleId, setSelectedVehicleId] = useState(DEFAULT_VEHICLE_ID);
+  const [selectedStageId, setSelectedStageId] = useState(DEFAULT_STAGE_ID);
+  const [stagePickerOpen, setStagePickerOpen] = useState(false);
+
+  const activeVehicle = useMemo(
+    () => getVehicleById(selectedVehicleId),
+    [selectedVehicleId]
+  );
+  const activeStage = useMemo(
+    () => getStageById(selectedStageId),
+    [selectedStageId]
+  );
+  const stageAtmo = useMemo(
+    () => resolveStageAtmosphere(activeStage),
+    [activeStage]
+  );
+
+  const capabilities = activeVehicle.capabilities || {};
+  const canExplode = capabilities.explodedView !== false;
+  const canThrusters = capabilities.thrusters !== false && (activeVehicle.thrusters?.offsets?.length ?? 0) > 0;
+  const canPaint = capabilities.paintable !== false;
+  const cameraPresets = activeVehicle.camera?.presets || {};
+  const initialCamKey = activeVehicle.camera?.initialPreset || Object.keys(cameraPresets)[0] || 'Hero 3/4';
+  const initialCamPos = cameraPresets[initialCamKey]?.pos || [-4.15, 2.25, 3.95];
+
   const controlsRef = useRef(null);
   const carAssemblyRef = useRef(null);
   const rapierCarBodyRef = useRef(null);
@@ -262,8 +343,9 @@ export default function App() {
   const keySpotRef = useRef(null);
   const keySpotTarget = useMemo(() => new THREE.Object3D(), []);
   const keySpotTargetRef = useRef(keySpotTarget);
-  const driveStateRef = useRef(createInitialDriveState());
+  const driveStateRef = useRef(createInitialDriveState(activeVehicle.spec));
 
+  const [assemblyVersion, setAssemblyVersion] = useState(0);
   const [driveMode, setDriveMode] = useState(false);
   const [explodedView, setExplodedView] = useState(false);
   const [viewMode, setViewMode] = useState('showcase'); // 'showcase' | 'wireframe' | 'xray'
@@ -279,12 +361,12 @@ export default function App() {
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [telemetry, setTelemetry] = useState({ mph: 0, gear: 'P', rpmNorm: 0 });
 
-  const [activeCam, setActiveCam] = useState('Hero 3/4');
+  const [activeCam, setActiveCam] = useState(initialCamKey);
   const [presetRequest, setPresetRequest] = useState(null);
   const [autoRotate, setAutoRotate] = useState(true);
   const [n8aoOn] = useState(true);
   const [thrustersOn, setThrustersOn] = useState(false);
-  const [paintColor, setPaintColor] = useState('#c8ccd0');
+  const [paintColor, setPaintColor] = useState(activeVehicle.defaultPaint || '#c8ccd0');
   const [paintOpen, setPaintOpen] = useState(false);
   const [bgmOn, setBgmOn] = useState(false);
   const [sfxOn, setSfxOn] = useState(true);
@@ -316,7 +398,8 @@ export default function App() {
     });
   }, []);
 
-  const handleCarReady = useCallback(() => {
+  const handleVehicleReady = useCallback(() => {
+    setAssemblyVersion((v) => v + 1);
     markReady(['csg', 'csm']);
   }, [markReady]);
 
@@ -330,6 +413,38 @@ export default function App() {
     setFsToast(msg);
     fsToastTimerRef.current = setTimeout(() => setFsToast(''), durationMs);
   }, []);
+
+  const handleSelectVehicle = useCallback((nextId) => {
+    if (nextId === selectedVehicleId) return;
+    const nextVehicle = getVehicleById(nextId);
+    soundEngine.playSfx('mode');
+    soundEngine.stopDriveMotor();
+
+    setSelectedVehicleId(nextVehicle.id);
+    setDriveMode(false);
+    setExplodedView(false);
+    explodedAlphaRef.current = 0;
+    setPaintOpen(false);
+    setPathTracerOn(false);
+    setTelemetry({ mph: 0, gear: 'P', rpmNorm: 0 });
+    driveStateRef.current = createInitialDriveState(nextVehicle.spec);
+
+    setPaintColor(nextVehicle.defaultPaint || '#c8ccd0');
+    if (nextVehicle.capabilities?.thrusters === false || !(nextVehicle.thrusters?.offsets?.length > 0)) {
+      setThrustersOn(false);
+    }
+
+    const nextCamKey =
+      nextVehicle.camera?.initialPreset ||
+      Object.keys(nextVehicle.camera?.presets || {})[0] ||
+      'Hero 3/4';
+    setActiveCam(nextCamKey);
+    setPresetRequest({ key: nextCamKey, seq: Date.now() });
+
+    if (fullscreenMode) {
+      flashFsToast(`Vehicle: ${nextVehicle.name}`, 2000);
+    }
+  }, [selectedVehicleId, fullscreenMode, flashFsToast]);
 
   const handleCamPreset = useCallback((key) => {
     soundEngine.playSfx('click');
@@ -346,13 +461,51 @@ export default function App() {
         soundEngine.playSfx('ignition');
         setExplodedView(false);
         setPaintOpen(false);
+        setStagePickerOpen(false);
         setPathTracerOn(false);
         setTelemetry({ mph: 0, gear: 'P', rpmNorm: 0 });
       } else {
         soundEngine.playSfx('click');
-        setPresetRequest({ key: 'Hero 3/4', seq: Date.now() });
-        setActiveCam('Hero 3/4');
+        setStagePickerOpen(false);
+        setPresetRequest({ key: initialCamKey, seq: Date.now() });
+        setActiveCam(initialCamKey);
       }
+      return next;
+    });
+  }, [initialCamKey]);
+
+  const handleSelectStage = useCallback((nextStageId) => {
+    if (nextStageId === selectedStageId) return;
+    const nextStage = getStageById(nextStageId);
+    soundEngine.playSfx('mode');
+    setSelectedStageId(nextStage.id);
+    setTelemetry({ mph: 0, gear: 'P', rpmNorm: 0 });
+    if (fullscreenMode || driveMode) {
+      flashFsToast(`Stage: ${nextStage.name}`, 1800);
+    }
+  }, [selectedStageId, fullscreenMode, driveMode, flashFsToast]);
+
+  const handleDriveWithStage = useCallback((nextStageId) => {
+    const nextStage = getStageById(nextStageId);
+    setSelectedStageId(nextStage.id);
+    soundEngine.preloadAllSfx();
+    soundEngine.playSfx('ignition');
+    setDriveMode(true);
+    setExplodedView(false);
+    setPaintOpen(false);
+    setStagePickerOpen(false);
+    setPathTracerOn(false);
+    setTelemetry({ mph: 0, gear: 'P', rpmNorm: 0 });
+    if (fullscreenMode) {
+      flashFsToast(`Drive Stage: ${nextStage.name}`, 2200);
+    }
+  }, [fullscreenMode, flashFsToast]);
+
+  const toggleStagePicker = useCallback(() => {
+    soundEngine.playSfx('click');
+    setStagePickerOpen((prev) => {
+      const next = !prev;
+      if (next) setPaintOpen(false);
       return next;
     });
   }, []);
@@ -417,26 +570,28 @@ export default function App() {
   }, []);
 
   const handlePaintChange = useCallback((hex) => {
+    if (!canPaint) return;
     setPaintColor(hex);
-    const mat = carAssemblyRef.current?.matBodySilver;
-    if (mat) {
-      updateCsmBodyPaintColor(mat, hex);
-    }
+    applyVehiclePaintColor(carAssemblyRef.current, hex);
     if (viewMode !== 'showcase') {
       switchViewMode('showcase');
     }
-  }, [viewMode, switchViewMode]);
+  }, [canPaint, viewMode, switchViewMode]);
 
   const togglePaintOpen = useCallback(() => {
+    if (!canPaint) return;
     soundEngine.playSfx('click');
     setPaintOpen((prev) => {
       const next = !prev;
-      if (next && viewMode !== 'showcase') {
-        switchViewMode('showcase');
+      if (next) {
+        setStagePickerOpen(false);
+        if (viewMode !== 'showcase') {
+          switchViewMode('showcase');
+        }
       }
       return next;
     });
-  }, [viewMode, switchViewMode]);
+  }, [canPaint, viewMode, switchViewMode]);
 
   const toggleBgm = useCallback(() => {
     setBgmOn((prev) => {
@@ -465,9 +620,9 @@ export default function App() {
     soundEngine.playSfx('shutter');
 
     const srcCanvas = gl.domElement;
-    const modeTag = driveMode ? 'drive' : explodedView ? 'exploded' : viewMode;
+    const modeTag = driveMode ? `drive-${activeStage.id}` : explodedView ? 'exploded' : viewMode;
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const filename = `hypercar-${modeTag}-${stamp}.png`;
+    const filename = `${activeVehicle.id}-${modeTag}-${stamp}.png`;
 
     // Shutter flash visual feedback
     setShotFlash(true);
@@ -484,7 +639,8 @@ export default function App() {
 
     const labelAlpha = explodedAlphaRef.current;
     const camera = cameraRef.current;
-    if (labelAlpha > 0.02 && camera) {
+    const callouts = activeVehicle.exploded?.callouts || [];
+    if (labelAlpha > 0.02 && camera && callouts.length > 0) {
       const dpr = srcCanvas.width / Math.max(1, srcCanvas.clientWidth || window.innerWidth);
       const fontSize = Math.round(10.5 * dpr);
       const padX = Math.round(10 * dpr);
@@ -497,8 +653,8 @@ export default function App() {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
 
-      for (let i = 0; i < EXPLODED_CALLOUTS.length; i++) {
-        const c = EXPLODED_CALLOUTS[i];
+      for (let i = 0; i < callouts.length; i++) {
+        const c = callouts[i];
         proj.set(c.tip[0], c.tip[1], c.tip[2]).project(camera);
         if (proj.z > 1) continue;
 
@@ -571,9 +727,10 @@ export default function App() {
     } else {
       triggerDownload(outCanvas.toDataURL('image/png'), false);
     }
-  }, [driveMode, explodedView, viewMode]);
+  }, [activeVehicle, activeStage.id, driveMode, explodedView, viewMode]);
 
   const toggleExplodedView = useCallback(() => {
+    if (!canExplode) return;
     setExplodedView((prev) => {
       const next = !prev;
       if (next) {
@@ -583,15 +740,15 @@ export default function App() {
         setPresetRequest({ key: '__exploded__', seq: Date.now() });
       } else {
         soundEngine.playSfx('assemble');
-        setPresetRequest({ key: activeCam || 'Hero 3/4', seq: Date.now() });
+        setPresetRequest({ key: activeCam || initialCamKey, seq: Date.now() });
       }
       return next;
     });
-  }, [activeCam]);
+  }, [canExplode, activeCam, initialCamKey]);
 
   // Global keyboard shortcuts (works everywhere, especially in Full Screen mode)
   useEffect(() => {
-    const camKeys = Object.keys(CAMERA_PRESETS);
+    const camKeys = Object.keys(cameraPresets);
 
     const onKeyDown = (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -610,6 +767,10 @@ export default function App() {
       if (key === 'escape') {
         if (showShortcuts) {
           setShowShortcuts(false);
+          return;
+        }
+        if (stagePickerOpen) {
+          setStagePickerOpen(false);
           return;
         }
         if (paintOpen) {
@@ -633,6 +794,30 @@ export default function App() {
         return;
       }
 
+      // Cycle registered vehicles with [ and ]
+      if ((key === '[' || key === ']') && VEHICLE_REGISTRY.length > 1) {
+        const curIdx = VEHICLE_REGISTRY.findIndex((v) => v.id === activeVehicle.id);
+        const delta = key === ']' ? 1 : -1;
+        const nextIdx = (curIdx + delta + VEHICLE_REGISTRY.length) % VEHICLE_REGISTRY.length;
+        handleSelectVehicle(VEHICLE_REGISTRY[nextIdx].id);
+        return;
+      }
+
+      // Cycle modular Drive Stages with , and . (works live in Drive Mode or Studio Mode)
+      if ((key === ',' || key === '.') && STAGE_REGISTRY.length > 1) {
+        const curIdx = STAGE_REGISTRY.findIndex((s) => s.id === activeStage.id);
+        const delta = key === '.' ? 1 : -1;
+        const nextIdx = (curIdx + delta + STAGE_REGISTRY.length) % STAGE_REGISTRY.length;
+        handleSelectStage(STAGE_REGISTRY[nextIdx].id);
+        return;
+      }
+
+      // Open / close Stage Picker with G
+      if (key === 'g') {
+        toggleStagePicker();
+        return;
+      }
+
       // While in Drive Mode, reserve WASD, R, Space, and Arrow keys for driving
       if (driveMode) {
         if (key === 'x') {
@@ -646,7 +831,7 @@ export default function App() {
         } else if (key === 'n') {
           toggleSfx();
           if (fullscreenMode) flashFsToast(sfxOn ? 'SFX OFF' : 'SFX ON');
-        } else if (key === 't') {
+        } else if (key === 't' && canThrusters) {
           setThrustersOn((v) => {
             const next = !v;
             soundEngine.playSfx(next ? 'thruster' : 'click');
@@ -670,7 +855,7 @@ export default function App() {
       if (key === 'd') {
         toggleDriveMode();
         if (fullscreenMode) flashFsToast('Drive Mode — WASD/Arrows · X or ESC to Exit', 2600);
-      } else if (key === 'e') {
+      } else if (key === 'e' && canExplode) {
         toggleExplodedView();
         if (fullscreenMode) flashFsToast(explodedView ? 'Assembling Vehicle' : 'Exploded View');
       } else if (key === '1') {
@@ -687,7 +872,7 @@ export default function App() {
         const next = order[(order.indexOf(viewMode) + 1) % order.length];
         switchViewMode(next);
         if (fullscreenMode) flashFsToast(`View: ${next.toUpperCase()}`);
-      } else if (key === 'c') {
+      } else if (key === 'c' && camKeys.length > 0) {
         const nextIdx = (camKeys.indexOf(activeCam) + 1) % camKeys.length;
         const nextCam = camKeys[nextIdx];
         handleCamPreset(nextCam);
@@ -705,7 +890,7 @@ export default function App() {
           if (fullscreenMode) flashFsToast(next ? 'Auto Turn ON' : 'Auto Turn OFF');
           return next;
         });
-      } else if (key === 't') {
+      } else if (key === 't' && canThrusters) {
         setThrustersOn((v) => {
           const next = !v;
           soundEngine.playSfx(next ? 'thruster' : 'click');
@@ -715,7 +900,7 @@ export default function App() {
       } else if (key === 'l') {
         toggleLegend();
         if (fullscreenMode) flashFsToast(legendVisible ? 'Legend Hidden' : 'Legend Shown');
-      } else if (key === 'p') {
+      } else if (key === 'p' && canPaint) {
         togglePaintOpen();
       } else if (key === 'm') {
         toggleBgm();
@@ -731,12 +916,19 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    activeVehicle.id,
+    activeStage.id,
+    cameraPresets,
+    canExplode,
+    canThrusters,
+    canPaint,
     driveMode,
     explodedView,
     viewMode,
     activeCam,
     fullscreenMode,
     paintOpen,
+    stagePickerOpen,
     showShortcuts,
     legendVisible,
     bgmOn,
@@ -746,6 +938,9 @@ export default function App() {
     toggleExplodedView,
     switchViewMode,
     handleCamPreset,
+    handleSelectVehicle,
+    handleSelectStage,
+    toggleStagePicker,
     toggleLegend,
     togglePaintOpen,
     toggleBgm,
@@ -754,35 +949,20 @@ export default function App() {
     flashFsToast,
   ]);
 
-  const libEntries = [
-    { key: 'csg', label: 'three-bvh-csg (Body Hull)' },
-    { key: 'csm', label: 'CustomShaderMaterial' },
-    { key: 'drei', label: '@react-three/drei' },
-    { key: 'postprocessing', label: '@react-three/postprocessing' },
-    { key: 'n8ao', label: 'n8ao' },
-    { key: 'rapier', label: '@react-three/rapier' },
-    { key: 'quarks', label: 'three.quarks' },
-    { key: 'pathtracer', label: 'three-gpu-pathtracer' },
-  ];
-
-  const allReadyCount = Object.values(libStatus).filter(Boolean).length;
+  const showStudioFloor = !(driveMode && activeStage.hideStudioFloorInDrive);
   const rpmBarPct = Math.min(100, Math.max(6, (telemetry.rpmNorm ?? 0) * 100));
-  const activeLegend = useMemo(() => {
-    if (viewMode !== 'showcase') return VIEW_LEGENDS[viewMode];
-    return {
-      ...VIEW_LEGENDS.showcase,
-      items: VIEW_LEGENDS.showcase.items.map((item, idx) =>
-        idx === 0 ? { ...item, color: paintColor } : item
-      ),
-    };
-  }, [viewMode, paintColor]);
+  const resolvedLegends = useMemo(
+    () => resolveVehicleLegends(activeVehicle, paintColor),
+    [activeVehicle, paintColor]
+  );
+  const activeLegend = resolvedLegends[viewMode] || resolvedLegends.showcase;
 
   return (
     <>
       <Canvas
         shadows
         dpr={[1, 1.5]}
-        camera={{ fov: 35, near: 0.08, far: 220, position: [-4.15, 2.25, 3.95] }}
+        camera={{ fov: 35, near: 0.08, far: 420, position: initialCamPos }}
         gl={{
           antialias: true,
           preserveDrawingBuffer: true,
@@ -796,21 +976,30 @@ export default function App() {
           markReady(['drei']);
         }}
       >
-        <color attach="background" args={['#06070a']} />
+        <color attach="background" args={[driveMode ? stageAtmo.background : '#06070a']} />
         {!pathTracerOn && (
           <fog
             attach="fog"
             args={[
-              '#06070a',
-              driveMode ? 28 : explodedView ? 14 : 7.5,
-              driveMode ? 98 : explodedView ? 34 : 22,
+              driveMode ? stageAtmo.fogColor : '#06070a',
+              driveMode ? stageAtmo.fogNear : explodedView ? 14 : 7.5,
+              driveMode ? stageAtmo.fogFar : explodedView ? 34 : 22,
             ]}
           />
         )}
 
-        {/* Dramatic Dark Automotive Studio Lighting Rig */}
-        <ambientLight intensity={driveMode ? 0.24 : 0.14} color="#c8d6eb" />
-        <hemisphereLight args={['#dce6f7', '#090b0f', driveMode ? 0.58 : 0.42]} />
+        {/* Dramatic Studio / Stage-Adaptive Lighting Rig */}
+        <ambientLight
+          intensity={driveMode ? stageAtmo.ambientIntensity : 0.14}
+          color={driveMode ? stageAtmo.ambientColor : '#c8d6eb'}
+        />
+        <hemisphereLight
+          args={[
+            driveMode ? stageAtmo.hemiSkyColor : '#dce6f7',
+            driveMode ? stageAtmo.hemiGroundColor : '#090b0f',
+            driveMode ? stageAtmo.hemiIntensity : 0.42,
+          ]}
+        />
 
         {/* Overhead-Diagonal Main Key Softbox Spotlight (follows vehicle in Drive Mode) */}
         <primitive object={keySpotTarget} />
@@ -820,10 +1009,10 @@ export default function App() {
           position={[-4.2, 6.8, 3.6]}
           angle={0.62}
           penumbra={0.85}
-          intensity={58}
+          intensity={driveMode ? stageAtmo.keyLightIntensity : 58}
           distance={24}
           decay={1.45}
-          color="#f7f9ff"
+          color={driveMode ? stageAtmo.keyLightColor : '#f7f9ff'}
           castShadow
           shadow-mapSize={[1024, 1024]}
           shadow-bias={-0.0004}
@@ -846,82 +1035,115 @@ export default function App() {
         <directionalLight position={[-4.2, 1.6, -2.5]} intensity={0.45} color="#dce6f8" />
 
         {/* Downward-Aimed Floor Reflection Bounce Lights following vehicle */}
-        <FollowFloorBounceLights driveStateRef={driveStateRef} />
+        <FollowFloorBounceLights vehicle={activeVehicle} driveStateRef={driveStateRef} />
 
-        {/* Photographic Overhead Softbox Reflection Rig via drei Environment */}
+        {/* Stage-Adaptive Photographic Reflection Rig via drei Environment */}
         {!pathTracerOn && (
-          <Environment resolution={512} frames={1}>
-            <Lightformer
-              form="rect"
-              intensity={3.6}
-              position={[-1.4, 5.2, 0.6]}
-              rotation={[Math.PI / 2.2, 0.15, 0.35]}
-              scale={[11, 2.2, 1]}
-              color="#f4f7ff"
-            />
-            <Lightformer
-              form="rect"
-              intensity={2.0}
-              position={[-6.5, 1.9, 0.5]}
-              rotation={[0, Math.PI / 2, 0]}
-              scale={[9, 1.2, 1]}
-              color="#dce7ff"
-            />
-            <Lightformer
-              form="rect"
-              intensity={2.2}
-              position={[6.2, 2.2, -1.2]}
-              rotation={[0, -Math.PI / 2, 0]}
-              scale={[8, 1.4, 1]}
-              color="#ffffff"
-            />
-            <Lightformer
-              form="circle"
-              intensity={1.25}
-              position={[-2.2, 5.2, 5.8]}
-              rotation={[0.55, Math.PI, 0]}
-              scale={3.4}
-              color="#fff9f2"
-            />
+          <Environment key={driveMode ? `env-${activeStage.id}` : 'env-studio'} resolution={512} frames={1}>
+            {driveMode && activeStage.id === 'snow-tundra' ? (
+              <>
+                <Lightformer form="rect" intensity={3.4} position={[0, 7, 2]} rotation={[Math.PI / 2, 0, 0]} scale={[18, 4, 1]} color="#7dd3fc" />
+                <Lightformer form="rect" intensity={2.6} position={[-6, 4.5, -4]} rotation={[0.4, Math.PI / 3, 0]} scale={[14, 2.2, 1]} color="#34d399" />
+                <Lightformer form="rect" intensity={2.2} position={[7, 2.5, 3]} rotation={[0, -Math.PI / 2, 0]} scale={[12, 2.0, 1]} color="#e6f3ff" />
+                <Lightformer form="ring" intensity={1.8} position={[0, -2, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={16} color="#b9d6ee" />
+              </>
+            ) : driveMode && activeStage.id === 'forest-pass' ? (
+              <>
+                <Lightformer form="rect" intensity={2.8} position={[0, 6.5, 3]} rotation={[Math.PI / 2.2, 0, 0]} scale={[14, 3.2, 1]} color="#d9f0d8" />
+                <Lightformer form="circle" intensity={3.2} position={[-5, 2.4, 5]} rotation={[0.2, Math.PI / 3, 0]} scale={4.2} color="#ffcf7d" />
+                <Lightformer form="rect" intensity={1.8} position={[6.5, 2.2, -2]} rotation={[0, -Math.PI / 2, 0]} scale={[10, 2.0, 1]} color="#7ab886" />
+                <Lightformer form="rect" intensity={1.1} position={[0, -2, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[14, 14, 1]} color="#2c3d28" />
+              </>
+            ) : driveMode && activeStage.id === 'circuit-straight' ? (
+              <>
+                <Lightformer form="rect" intensity={4.2} position={[0, 6.0, 1]} rotation={[Math.PI / 2, 0, 0]} scale={[16, 2.4, 1]} color="#edf4ff" />
+                <Lightformer form="rect" intensity={2.8} position={[-7, 2.6, 0]} rotation={[0, Math.PI / 2, 0]} scale={[14, 1.4, 1]} color="#60a5fa" />
+                <Lightformer form="rect" intensity={2.8} position={[7, 2.6, 0]} rotation={[0, -Math.PI / 2, 0]} scale={[14, 1.4, 1]} color="#f8fafc" />
+                <Lightformer form="rect" intensity={1.6} position={[0, 2.2, -7]} rotation={[0, 0, 0]} scale={[10, 1.2, 1]} color="#ff4d3d" />
+              </>
+            ) : (
+              <>
+                <Lightformer
+                  form="rect"
+                  intensity={3.6}
+                  position={[-1.4, 5.2, 0.6]}
+                  rotation={[Math.PI / 2.2, 0.15, 0.35]}
+                  scale={[11, 2.2, 1]}
+                  color="#f4f7ff"
+                />
+                <Lightformer
+                  form="rect"
+                  intensity={2.0}
+                  position={[-6.5, 1.9, 0.5]}
+                  rotation={[0, Math.PI / 2, 0]}
+                  scale={[9, 1.2, 1]}
+                  color="#dce7ff"
+                />
+                <Lightformer
+                  form="rect"
+                  intensity={2.2}
+                  position={[6.2, 2.2, -1.2]}
+                  rotation={[0, -Math.PI / 2, 0]}
+                  scale={[8, 1.4, 1]}
+                  color="#ffffff"
+                />
+                <Lightformer
+                  form="circle"
+                  intensity={1.25}
+                  position={[-2.2, 5.2, 5.8]}
+                  rotation={[0.55, Math.PI, 0]}
+                  scale={3.4}
+                  color="#fff9f2"
+                />
+              </>
+            )}
           </Environment>
         )}
 
-        {/* Cinematic Polished Dark Slate Studio Floor */}
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]} receiveShadow>
-          <circleGeometry args={[28, 72]} />
-          {pathTracerOn ? (
-            <meshStandardMaterial color="#12141a" metalness={0.25} roughness={0.35} />
-          ) : (
-            <MeshReflectorMaterial
-              blur={[300, 100]}
-              resolution={512}
-              mixBlur={0.92}
-              mixStrength={2.25}
-              roughness={0.56}
-              depthScale={1.05}
-              minDepthThreshold={0.4}
-              maxDepthThreshold={1.45}
-              color="#101218"
-              metalness={0.48}
-              mirror={0.62}
-            />
-          )}
-        </mesh>
+        {/* Cinematic Polished Dark Slate Studio Floor (hidden when active Drive Stage supplies its own ground) */}
+        {showStudioFloor && (
+          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]} receiveShadow>
+            <circleGeometry args={[28, 72]} />
+            {pathTracerOn ? (
+              <meshStandardMaterial color="#12141a" metalness={0.25} roughness={0.35} />
+            ) : (
+              <MeshReflectorMaterial
+                blur={[300, 100]}
+                resolution={512}
+                mixBlur={0.92}
+                mixStrength={2.25}
+                roughness={0.56}
+                depthScale={1.05}
+                minDepthThreshold={0.4}
+                maxDepthThreshold={1.45}
+                color="#101218"
+                metalness={0.48}
+                mirror={0.62}
+              />
+            )}
+          </mesh>
+        )}
 
-        {/* Drive Proving Ground: Speed Bumps, Staggered Suspension Humps & Lane Guides */}
-        <ProvingGround visible={driveMode} />
+        {/* Modular Drive Stage Renderer (Proving Ground, GP Circuit, Snow Park, Evergreen Forest, ...) */}
+        <DriveStageRenderer stage={activeStage} visible={driveMode} driveStateRef={driveStateRef} />
 
-        {/* CSG-Sculpted + CSM-Shaded Hypercar with Independent Suspension Wheels */}
-        <HypercarAssembly
-          fanAnimate={!pathTracerOn}
+        {/* Modular Vehicle Stage (Lazy-loads active vehicle & disposes GPU resources on switch) */}
+        <VehicleStage
+          key={activeVehicle.id}
+          vehicle={activeVehicle}
+          initialPaintColor={paintColor}
+          fanAnimate={!pathTracerOn && capabilities.fanRotors !== false}
           driveMode={driveMode}
           carAssemblyRef={carAssemblyRef}
-          onReady={handleCarReady}
+          onReady={handleVehicleReady}
         />
 
         {/* Drive Physics, 4-Wheel Independent Suspension & Chase Camera */}
         <DriveController
+          key={`drive-${activeVehicle.id}`}
           enabled={driveMode}
+          vehicle={activeVehicle}
+          stage={activeStage}
           carAssemblyRef={carAssemblyRef}
           driveStateRef={driveStateRef}
           followLightRef={keySpotRef}
@@ -930,11 +1152,13 @@ export default function App() {
           onTelemetry={setTelemetry}
         />
 
-        {/* Smooth 2-Second Exploded View Animation & 3D Callout Leader Lines */}
+        {/* Smooth Exploded View Animation & 3D Callout Leader Lines */}
         <ExplodedViewController
-          exploded={explodedView}
+          key={`exploded-${activeVehicle.id}`}
+          exploded={explodedView && canExplode}
           driveMode={driveMode}
           viewMode={viewMode}
+          vehicle={activeVehicle}
           carAssemblyRef={carAssemblyRef}
           labelAlphaRef={explodedAlphaRef}
         />
@@ -942,29 +1166,38 @@ export default function App() {
         {/* Showcase / Wireframe / X-Ray View Mode Material & Edge Manager */}
         <ViewModeController
           viewMode={viewMode}
-          exploded={explodedView}
+          exploded={explodedView && canExplode}
           carAssemblyRef={carAssemblyRef}
+          assemblyVersion={assemblyVersion}
         />
 
-        {/* three.quarks Tire Mist & Road Particles Behind All 4 Tires */}
+        {/* three.quarks Tire Mist / Snow Spray / Forest Dust Behind All 4 Tires */}
         <TireParticles
+          key={`tires-${activeStage.id}`}
           enabled={driveMode && !pathTracerOn}
+          stage={activeStage}
           driveStateRef={driveStateRef}
           carAssemblyRef={carAssemblyRef}
         />
 
-        {/* three.quarks Cold-Gas Rear Thrusters (Follows Car) */}
+        {/* three.quarks Rear Thrusters (Follows Car, Driven by Vehicle Nozzle Offsets) */}
         <QuarksThrusters
-          enabled={thrustersOn && !pathTracerOn}
+          key={`thrusters-${activeVehicle.id}`}
+          enabled={thrustersOn && canThrusters && !pathTracerOn}
+          nozzleOffsets={activeVehicle.thrusters?.offsets || []}
           carAssemblyRef={carAssemblyRef}
           onReady={handleQuarksReady}
         />
 
-        {/* @react-three/rapier Physics (clean car & floor colliders, no spheres) */}
+        {/* @react-three/rapier Physics (Dynamic Vehicle Colliders + Interactive Stage Props) */}
         <Suspense fallback={null}>
           <PhysicsProps
+            key={`physics-${activeVehicle.id}-${driveMode ? activeStage.id : 'studio'}`}
             active={!pathTracerOn}
+            driveMode={driveMode}
+            stageId={activeStage.id}
             carBodyRef={rapierCarBodyRef}
+            colliders={activeVehicle.physics?.colliders}
             onReady={handleRapierReady}
           />
         </Suspense>
@@ -972,6 +1205,7 @@ export default function App() {
         {/* Studio Orbit Camera Controls (disabled while Chase Camera drives) */}
         <StudioCameraRig
           controlsRef={controlsRef}
+          cameraConfig={activeVehicle.camera}
           presetRequest={presetRequest}
           userAutoRotate={autoRotate && !pathTracerOn}
           enabled={!driveMode}
@@ -981,6 +1215,8 @@ export default function App() {
         <PostEffects
           enableN8AO={n8aoOn && viewMode === 'showcase'}
           enabled={!pathTracerOn}
+          driveMode={driveMode}
+          stageId={activeStage.id}
           onReady={handlePostReady}
         />
 
@@ -1095,13 +1331,22 @@ export default function App() {
         </div>
       )}
 
-      {/* Top-Left Studio Title */}
+      {/* Top-Left Studio Title, Vehicle Selector & Live Drive Stage Switcher */}
       {!fullscreenMode && (
         <div className="hud-top-left">
-          <div className="hud-title">
-            Electric Wedge Hypercar &mdash;{' '}
-            {driveMode ? 'Drive Proving Ground' : explodedView ? 'Exploded Technical View' : 'Cinematic Studio'}
-          </div>
+          <div className="hud-title">CAR STUDIO</div>
+          <VehicleSelector
+            vehicles={VEHICLE_REGISTRY}
+            activeId={activeVehicle.id}
+            onSelect={handleSelectVehicle}
+          />
+          {driveMode && (
+            <StageSelectorPills
+              stages={STAGE_REGISTRY}
+              activeId={activeStage.id}
+              onSelect={handleSelectStage}
+            />
+          )}
         </div>
       )}
 
@@ -1140,17 +1385,33 @@ export default function App() {
             {driveMode ? 'Exit Drive' : 'Drive'}
           </button>
 
-          <button
-            className={`hud-btn explode-btn ${explodedView ? 'active' : ''}`}
-            onClick={toggleExplodedView}
-            title="Exploded View (Shortcut: E)"
-          >
-            {explodedView ? 'Assemble' : 'Exploded View'}
-          </button>
+          {STAGE_REGISTRY.length > 1 && (
+            <button
+              className={`hud-btn stage-btn ${stagePickerOpen ? 'active' : ''}`}
+              onClick={toggleStagePicker}
+              title={`Choose Drive Stage Arena (${activeStage.name}) — Shortcut: G`}
+            >
+              <span
+                className="stage-pill-dot"
+                style={{ backgroundColor: activeStage.accent || '#ff3828' }}
+              />
+              {activeStage.shortName || 'Stage'}
+            </button>
+          )}
+
+          {canExplode && (
+            <button
+              className={`hud-btn explode-btn ${explodedView ? 'active' : ''}`}
+              onClick={toggleExplodedView}
+              title="Exploded View (Shortcut: E)"
+            >
+              {explodedView ? 'Assemble' : 'Exploded View'}
+            </button>
+          )}
 
           <div className="hud-divider" />
 
-          {Object.keys(CAMERA_PRESETS).map((key) => (
+          {Object.keys(cameraPresets).map((key) => (
             <button
               key={key}
               className={`hud-btn ${!driveMode && activeCam === key ? 'active' : ''}`}
@@ -1175,28 +1436,32 @@ export default function App() {
             </button>
           )}
 
-          <button
-            className={`hud-btn ${thrustersOn ? 'active' : ''}`}
-            onClick={() => {
-              setThrustersOn((v) => {
-                const next = !v;
-                soundEngine.playSfx(next ? 'thruster' : 'click');
-                return next;
-              });
-            }}
-            title="Toggle Rear Thrusters (Shortcut: T)"
-          >
-            Thrusters
-          </button>
+          {canThrusters && (
+            <button
+              className={`hud-btn ${thrustersOn ? 'active' : ''}`}
+              onClick={() => {
+                setThrustersOn((v) => {
+                  const next = !v;
+                  soundEngine.playSfx(next ? 'thruster' : 'click');
+                  return next;
+                });
+              }}
+              title="Toggle Rear Thrusters (Shortcut: T)"
+            >
+              Thrusters
+            </button>
+          )}
 
-          <button
-            className={`hud-btn paint-btn ${paintOpen ? 'active' : ''}`}
-            onClick={togglePaintOpen}
-            title="Change metallic body paint color (Shortcut: P)"
-          >
-            <span className="paint-btn-dot" style={{ backgroundColor: paintColor }} />
-            Paint
-          </button>
+          {canPaint && (
+            <button
+              className={`hud-btn paint-btn ${paintOpen ? 'active' : ''}`}
+              onClick={togglePaintOpen}
+              title="Change metallic body paint color (Shortcut: P)"
+            >
+              <span className="paint-btn-dot" style={{ backgroundColor: paintColor }} />
+              Paint
+            </button>
+          )}
 
           <div className="hud-divider" />
 
@@ -1210,13 +1475,28 @@ export default function App() {
         </div>
       )}
 
-      {/* Interactive Circular Color Wheel Paint Popover */}
-      <PaintWheelPopover
-        open={paintOpen}
-        colorHex={paintColor}
-        onChange={handlePaintChange}
-        onClose={() => setPaintOpen(false)}
+      {/* Modular Drive Stage Picker Popover (Shortcut: G) */}
+      <StagePickerPopover
+        open={stagePickerOpen}
+        stages={STAGE_REGISTRY}
+        activeId={activeStage.id}
+        driveMode={driveMode}
+        onSelect={handleSelectStage}
+        onDriveWithStage={handleDriveWithStage}
+        onClose={() => setStagePickerOpen(false)}
       />
+
+      {/* Interactive Circular Color Wheel Paint Popover */}
+      {canPaint && (
+        <PaintWheelPopover
+          open={paintOpen}
+          colorHex={paintColor}
+          defaultColor={activeVehicle.defaultPaint || '#c8ccd0'}
+          presets={activeVehicle.paintPresets}
+          onChange={handlePaintChange}
+          onClose={() => setPaintOpen(false)}
+        />
+      )}
 
       {/* Keyboard Shortcuts Reference Overlay (Press H or ?) */}
       {showShortcuts && (
@@ -1237,16 +1517,19 @@ export default function App() {
             <div><kbd>ESC</kbd> Exit Mode / FS</div>
             <div><kbd>D</kbd> Enter Drive</div>
             <div><kbd>X</kbd> Exit Drive</div>
-            <div><kbd>E</kbd> Exploded View</div>
+            <div><kbd>G</kbd> Stage Picker</div>
+            <div><kbd>,</kbd><kbd>.</kbd> Cycle Stages</div>
+            {canExplode && <div><kbd>E</kbd> Exploded View</div>}
             <div><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> View Modes</div>
             <div><kbd>V</kbd> Cycle Views</div>
             <div><kbd>C</kbd> / <kbd>4-9</kbd> Cameras</div>
             <div><kbd>O</kbd> Auto Turn</div>
-            <div><kbd>T</kbd> Thrusters</div>
-            <div><kbd>P</kbd> Paint Wheel</div>
+            {canThrusters && <div><kbd>T</kbd> Thrusters</div>}
+            {canPaint && <div><kbd>P</kbd> Paint Wheel</div>}
             <div><kbd>L</kbd> Toggle Legend</div>
             <div><kbd>S</kbd> / <kbd>K</kbd> Screenshot</div>
             <div><kbd>M</kbd> / <kbd>N</kbd> BGM / SFX</div>
+            {VEHICLE_REGISTRY.length > 1 && <div><kbd>[</kbd><kbd>]</kbd> Switch Vehicle</div>}
             <div><kbd>H</kbd> Show / Hide Help</div>
           </div>
         </div>

@@ -13,23 +13,33 @@ import {
   Bezier,
   Vector4,
 } from 'three.quarks';
-import { createRadialGlowTexture } from '../buildHypercar.js';
-
-const NOZZLE_OFFSETS = [
-  new THREE.Vector3(-0.40, 0.478, -2.12),
-  new THREE.Vector3(-0.133, 0.478, -2.12),
-  new THREE.Vector3(0.133, 0.478, -2.12),
-  new THREE.Vector3(0.40, 0.478, -2.12),
-];
+import { createRadialGlowTexture } from '../vehicles/contract.js';
 
 const _worldPos = new THREE.Vector3();
 const _worldQuat = new THREE.Quaternion();
 const _flipY = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
 
-export default function QuarksThrusters({ enabled = false, carAssemblyRef, onReady }) {
+export default function QuarksThrusters({
+  enabled = false,
+  nozzleOffsets = [],
+  carAssemblyRef,
+  onReady,
+}) {
   const { scene } = useThree();
 
-  const { batchRenderer, systems, glowTexture } = useMemo(() => {
+  const offsetVectors = useMemo(
+    () =>
+      (nozzleOffsets || []).map((o) =>
+        o instanceof THREE.Vector3 ? o.clone() : new THREE.Vector3(o[0], o[1], o[2])
+      ),
+    [nozzleOffsets]
+  );
+
+  const { batchRenderer, systems, glowTexture, particleMat } = useMemo(() => {
+    if (offsetVectors.length === 0) {
+      return { batchRenderer: null, systems: [], glowTexture: null, particleMat: null };
+    }
+
     const batch = new BatchedRenderer();
     const tex = createRadialGlowTexture();
     const mat = new THREE.MeshBasicMaterial({
@@ -40,7 +50,7 @@ export default function QuarksThrusters({ enabled = false, carAssemblyRef, onRea
       depthWrite: false,
     });
 
-    const createdSystems = NOZZLE_OFFSETS.map((offset) => {
+    const createdSystems = offsetVectors.map((offset) => {
       const ps = new ParticleSystem({
         duration: 1.5,
         looping: true,
@@ -67,10 +77,15 @@ export default function QuarksThrusters({ enabled = false, carAssemblyRef, onRea
       return ps;
     });
 
-    return { batchRenderer: batch, systems: createdSystems, glowTexture: tex };
-  }, []);
+    return { batchRenderer: batch, systems: createdSystems, glowTexture: tex, particleMat: mat };
+  }, [offsetVectors]);
 
   useEffect(() => {
+    if (!batchRenderer) {
+      onReady?.();
+      return;
+    }
+
     scene.add(batchRenderer);
     systems.forEach((ps) => scene.add(ps.emitter));
     onReady?.();
@@ -81,11 +96,13 @@ export default function QuarksThrusters({ enabled = false, carAssemblyRef, onRea
         ps.dispose?.();
       });
       scene.remove(batchRenderer);
-      glowTexture.dispose();
+      particleMat?.dispose();
+      glowTexture?.dispose();
     };
-  }, [scene, batchRenderer, systems, glowTexture, onReady]);
+  }, [scene, batchRenderer, systems, glowTexture, particleMat, onReady]);
 
   useEffect(() => {
+    if (!batchRenderer) return;
     batchRenderer.visible = enabled;
     systems.forEach((ps) => {
       if (enabled) ps.play();
@@ -94,13 +111,13 @@ export default function QuarksThrusters({ enabled = false, carAssemblyRef, onRea
   }, [enabled, batchRenderer, systems]);
 
   useFrame((_, delta) => {
-    if (!enabled) return;
+    if (!enabled || !batchRenderer) return;
 
     const chassis = carAssemblyRef?.current?.chassisGroup;
     if (chassis) {
       chassis.getWorldQuaternion(_worldQuat);
       for (let i = 0; i < systems.length; i++) {
-        _worldPos.copy(NOZZLE_OFFSETS[i]).applyMatrix4(chassis.matrixWorld);
+        _worldPos.copy(offsetVectors[i]).applyMatrix4(chassis.matrixWorld);
         systems[i].emitter.position.copy(_worldPos);
         systems[i].emitter.quaternion.copy(_worldQuat).multiply(_flipY);
       }

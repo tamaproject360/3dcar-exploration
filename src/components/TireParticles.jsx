@@ -13,6 +13,7 @@ import {
   Bezier,
   Vector4,
 } from 'three.quarks';
+import { resolveStageSurface } from '../stages/contract.js';
 
 function createSoftSmokeTexture() {
   const size = 128;
@@ -34,17 +35,17 @@ function createSoftSmokeTexture() {
 
 const _wheelWorldPos = new THREE.Vector3();
 const _backwardDir = new THREE.Vector3();
-const _upVec = new THREE.Vector3(0, 1, 0);
 
 /**
  * Per-tire three.quarks particle emitter system.
- * Spawns trailing road mist / dust / tire smoke directly behind each of the 4 tires
- * scaled dynamically by vehicle speed, cornering slip, throttle, and bump compression.
+ * Spawns trailing road mist / snow spray / woodland dust directly behind each tire,
+ * automatically tinted and scaled by the active Drive Stage's surface config.
  */
-export default function TireParticles({ enabled, driveStateRef, carAssemblyRef }) {
+export default function TireParticles({ enabled, stage, driveStateRef, carAssemblyRef }) {
   const { scene } = useThree();
+  const particleCfg = useMemo(() => resolveStageSurface(stage).tireParticles, [stage]);
 
-  const { batchRenderer, emitters, smokeTexture } = useMemo(() => {
+  const { batchRenderer, emitters, smokeTexture, particleMat } = useMemo(() => {
     const batch = new BatchedRenderer();
     const tex = createSoftSmokeTexture();
     const mat = new THREE.MeshBasicMaterial({
@@ -54,6 +55,9 @@ export default function TireParticles({ enabled, driveStateRef, carAssemblyRef }
       depthWrite: false,
       blending: THREE.NormalBlending,
     });
+
+    const [sr, sg, sb, sa] = particleCfg.colorStart;
+    const [er, eg, eb, ea] = particleCfg.colorEnd;
 
     const list = ['FL', 'FR', 'RL', 'RR'].map((id) => {
       const isRear = id.startsWith('R');
@@ -68,8 +72,8 @@ export default function TireParticles({ enabled, driveStateRef, carAssemblyRef }
         startSpeed: speedGen,
         startSize: new IntervalValue(isRear ? 0.16 : 0.11, isRear ? 0.34 : 0.24),
         startColor: new ColorRange(
-          new Vector4(0.76, 0.80, 0.87, isRear ? 0.46 : 0.30),
-          new Vector4(0.45, 0.49, 0.56, 0.0)
+          new Vector4(sr, sg, sb, isRear ? sa : sa * 0.68),
+          new Vector4(er, eg, eb, ea)
         ),
         emissionOverTime: emissionGen,
         shape: new ConeEmitter({ radius: isRear ? 0.11 : 0.08, angle: 0.36 }),
@@ -85,8 +89,8 @@ export default function TireParticles({ enabled, driveStateRef, carAssemblyRef }
       return { id, isRear, ps, emissionGen, speedGen };
     });
 
-    return { batchRenderer: batch, emitters: list, smokeTexture: tex };
-  }, []);
+    return { batchRenderer: batch, emitters: list, smokeTexture: tex, particleMat: mat };
+  }, [particleCfg]);
 
   useEffect(() => {
     scene.add(batchRenderer);
@@ -98,9 +102,10 @@ export default function TireParticles({ enabled, driveStateRef, carAssemblyRef }
         e.ps.dispose?.();
       });
       scene.remove(batchRenderer);
+      particleMat.dispose();
       smokeTexture.dispose();
     };
-  }, [scene, batchRenderer, emitters, smokeTexture]);
+  }, [scene, batchRenderer, emitters, smokeTexture, particleMat]);
 
   useEffect(() => {
     batchRenderer.visible = enabled;
@@ -120,12 +125,12 @@ export default function TireParticles({ enabled, driveStateRef, carAssemblyRef }
     const state = driveStateRef?.current;
     if (!assembly || !state) return;
 
-    const absSpeed = Math.abs(state.speed); // m/s
+    const absSpeed = Math.abs(state.speed);
     const speedMph = absSpeed * 2.23694;
     const heading = state.heading;
     const moveDirSign = state.speed >= -0.2 ? 1 : -1;
+    const intensityScale = particleCfg.intensity ?? 1.0;
 
-    // Direction behind tire relative to travel direction
     _backwardDir.set(-Math.sin(heading) * moveDirSign, 0, -Math.cos(heading) * moveDirSign);
 
     for (let i = 0; i < assembly.wheels.length; i++) {
@@ -135,21 +140,18 @@ export default function TireParticles({ enabled, driveStateRef, carAssemblyRef }
 
       wheel.steerPivot.getWorldPosition(_wheelWorldPos);
 
-      // Position emitter directly behind tire contact patch near the road surface
       em.ps.emitter.position.set(
         _wheelWorldPos.x + _backwardDir.x * (wheel.radius * 0.72),
         Math.max(0.05, _wheelWorldPos.y - wheel.radius * 0.78),
         _wheelWorldPos.z + _backwardDir.z * (wheel.radius * 0.72)
       );
 
-      // Aim ConeEmitter (+Z local) backward and gently upward behind the tire
       em.ps.emitter.lookAt(
         em.ps.emitter.position.x + _backwardDir.x,
         em.ps.emitter.position.y + 0.24,
         em.ps.emitter.position.z + _backwardDir.z
       );
 
-      // Compute dynamic emission rate from speed, cornering slip, throttle & bump bounce
       const wheelBumpKick = Math.abs(state.wheelBounceVel?.[i] ?? 0);
       const slipBoost = Math.abs(state.steerAngle) * absSpeed * 1.4;
       const throttleBoost = state.throttle > 0.1 && em.isRear ? 12 : 0;
@@ -157,7 +159,7 @@ export default function TireParticles({ enabled, driveStateRef, carAssemblyRef }
       const baseRate = speedMph > 2.5 ? Math.min(55, (speedMph - 2.0) * (em.isRear ? 0.95 : 0.45)) : 0;
       const bumpBoost = wheelBumpKick > 0.25 ? Math.min(35, wheelBumpKick * 28) : 0;
 
-      em.emissionGen.value = baseRate + slipBoost + throttleBoost + brakeBoost + bumpBoost;
+      em.emissionGen.value = (baseRate + slipBoost + throttleBoost + brakeBoost + bumpBoost) * intensityScale;
       em.speedGen.a = 0.7 + absSpeed * 0.16;
       em.speedGen.b = 1.6 + absSpeed * 0.30;
     }
