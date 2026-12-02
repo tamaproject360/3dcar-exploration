@@ -1,5 +1,6 @@
 import { electricHypercarVehicle } from './electric-hypercar/index.js';
 import { transjakartaBusVehicle } from './transjakarta-bus/index.js';
+import { miniCarVehicle } from './mini-car/index.js';
 
 /**
  * Central Vehicle Registry.
@@ -12,6 +13,7 @@ import { transjakartaBusVehicle } from './transjakarta-bus/index.js';
 export const VEHICLE_REGISTRY = [
   electricHypercarVehicle,
   transjakartaBusVehicle,
+  miniCarVehicle,
 ];
 
 export const DEFAULT_VEHICLE_ID = VEHICLE_REGISTRY[0].id;
